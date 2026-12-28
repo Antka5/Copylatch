@@ -5,8 +5,9 @@ use super::helpers::{
     lined_up, look_at_board, made_anew, meddle, name_field, new_colors, newest, on_screen, painting, press, preview,
     resized, spin, take_a_turn, titles, wait, wait_long, written,
 };
-use super::{FAILED, PICTURES, Pictures};
+use super::{FAILED, OUTSIDE, PICTURES, Pictures};
 use crate::app::app;
+use crate::reader::{ARGUMENT, Launch, Private, with_pipes};
 use crate::strings::tr;
 use crate::views::Tile;
 use copylatch_core::{Arrangement, Kind, Look, PanelPosition, Query, Settings, Theme, text, uti};
@@ -19,7 +20,9 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
+use std::io::{Read, Write};
 use std::path::Path;
+use std::process::Command;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
@@ -137,6 +140,7 @@ pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     let photo = copy_png(&painting(1600, 1000, 1, NSBitmapImageFileType::PNG));
     check!("images are listed before anyone reads them", found("").len() == 3 && found("fattura").is_empty());
     app().reader().hold(false);
+    let outside = OUTSIDE.load(Relaxed);
     let start = std::time::Instant::now();
     check!("the images that were already there are read", read_all(mtm));
     println!("     reading three images, the first time: {:.1} s", start.elapsed().as_secs_f64());
@@ -226,6 +230,7 @@ pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().apply(Settings { read_images: true, ..app().settings() });
     check!("turned on again, it catches up", read_all(mtm) && found("leggermi") == [ignored]);
     app().reader().hold(true);
+    check!("none was read without its sandbox", OUTSIDE.load(Relaxed) == outside);
     abandoned(&png);
     app().store().clear().expect("cleared");
     app().apply(Settings::default());
@@ -233,25 +238,35 @@ pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
 
 /// The reading process ends when the app does, even if it is killed.
 fn abandoned(png: &[u8]) {
-    use std::io::{Read, Write};
-    use std::process::{Command, Stdio};
-    let start = || {
-        let program = std::env::current_exe().expect("this program");
-        let pipes =
-            Command::new(program).arg(crate::reader::ARGUMENT).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn();
-        let mut child = pipes.expect("started");
-        let mut input = child.stdin.take().expect("a pipe");
-        input.write_all(&(png.len() as u64).to_le_bytes()).expect("sent");
-        (child, input)
+    let program = std::env::current_exe().expect("this program");
+    let private = Private {
+        folder: app().dir().canonicalize().expect("a folder"),
+        file: app().store().file().expect("the history is in a file"),
     };
-    for (name, whole) in [("while it waits for the image", false), ("while it reads", true)] {
-        let (mut child, mut input) = start();
-        input.write_all(if whole { png } else { &png[..100] }).expect("sent");
-        drop(input);
-        let mut text = String::new();
-        child.stdout.take().expect("a pipe").read_to_string(&mut text).expect("nothing");
-        let failed = !child.wait().expect("ended").success();
-        check!(format!("without the app the reading ends, {name}"), failed && text.is_empty());
+    let launch = Launch::new(&program, &private).expect("a launch");
+    let length = (png.len() as u64).to_le_bytes();
+    let moments: [(&str, &[&[u8]]); 3] = [
+        ("before the image", &[]),
+        ("halfway through it", &[&length, &png[..png.len() / 2]]),
+        ("while it reads", &[&length, png]),
+    ];
+    for sandbox in [true, false] {
+        for (name, pieces) in moments {
+            // Only once it is there: a sandbox that does not start would end too.
+            let mut child = if sandbox {
+                launch.start().expect("the sandbox starts")
+            } else {
+                with_pipes(Command::new(&program).arg(ARGUMENT)).expect("started")
+            };
+            let mut input = child.stdin.take().expect("a pipe");
+            pieces.iter().for_each(|p| input.write_all(p).expect("sent"));
+            drop(input);
+            let mut text = String::new();
+            child.stdout.take().expect("a pipe").read_to_string(&mut text).expect("nothing");
+            let ended = child.wait().expect("ended").code() == Some(1);
+            let place = if sandbox { "in the sandbox" } else { "outside" };
+            check!(format!("without the app the reading ends, {name}, {place}"), ended && text.is_empty());
+        }
     }
 }
 

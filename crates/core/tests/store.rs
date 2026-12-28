@@ -230,7 +230,9 @@ fn images_are_read_once_from_the_newest() {
     s.set_image_text(c, Some("")).unwrap();
     assert_eq!(s.unread_image().unwrap(), Some(b));
     // One that fails lets the others go first, and is not tried for ever.
+    assert!(!s.has_failed(b).unwrap() && !s.has_failed(c).unwrap());
     s.set_image_text(b, None).unwrap();
+    assert!(s.has_failed(b).unwrap());
     assert_eq!(s.unread_image().unwrap(), Some(a));
     s.set_image_text(a, Some("a")).unwrap();
     for _ in 0..2 {
@@ -238,6 +240,20 @@ fn images_are_read_once_from_the_newest() {
         s.set_image_text(b, None).unwrap();
     }
     assert_eq!((s.unread_image().unwrap(), s.is_read(b).unwrap()), (None, false));
+}
+
+#[test]
+fn an_open_history_knows_where_it_is_after_its_link_has_moved() {
+    let dir = TempDir::new("links");
+    let real = dir.0.canonicalize().unwrap();
+    std::fs::create_dir(dir.0.join("far")).unwrap();
+    let link = dir.0.join("history.sqlite");
+    std::os::unix::fs::symlink(real.join("far/first.sqlite"), &link).unwrap();
+    let s = Store::open(&link).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(real.join("far/second.sqlite"), &link).unwrap();
+    assert_eq!(s.file(), Some(real.join("far/first.sqlite")));
+    assert_eq!(Store::in_memory().unwrap().file(), None);
 }
 
 #[test]

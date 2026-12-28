@@ -698,6 +698,7 @@ impl App {
         // An older version of the app may have changed them without telling this file.
         check("cannot write the settings again", settings_file::keep(&dir, &settings));
         let seen = board.changeCount();
+        let reader = Reader::new(&dir);
         let this = App::alloc(mtm).set_ivars(Ivars {
             store: RefCell::new(store),
             settings: RefCell::new(settings),
@@ -721,7 +722,7 @@ impl App {
             settings_page: Cell::new(0),
             playing: RefCell::default(),
             updates: Updates::new(),
-            reader: Reader::new(),
+            reader,
             imports: Import::default(),
             shares: Shares::new(),
             readings: RefCell::default(),

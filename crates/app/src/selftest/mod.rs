@@ -23,6 +23,7 @@
 
 use crate::app::{App, app};
 use crate::maccy;
+use crate::reader::Launch;
 use arrivals::arriving;
 use block2::RcBlock;
 use clips::{choosing, deleting, selecting, undoing};
@@ -46,6 +47,8 @@ use opening::opening;
 use pasting::{aiming, in_turn, sharing};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
+use sandbox::sandboxed;
+pub use sandbox::{INSIDE, inside};
 use screenshots::{languages, screenshots};
 use settings::{commands, confirming, menu_bar, menus, notifying, other_keyboards, settings_pages, welcoming};
 use std::cell::{Cell, RefCell};
@@ -70,6 +73,21 @@ pub static TRAITS: AtomicU32 = AtomicU32::new(0);
 /// How many rows were made, and how many titles laid out to find the words of a search.
 pub static CELLS: AtomicU32 = AtomicU32::new(0);
 pub static TITLES: AtomicU32 = AtomicU32::new(0);
+
+/// How many images were read without a sandbox, because that did not start.
+pub static OUTSIDE: AtomicU32 = AtomicU32::new(0);
+
+type Change = fn(&mut Launch);
+
+/// How the next processes that read an image are started, if not as always.
+static LAUNCHES: Mutex<Option<Change>> = Mutex::new(None);
+
+pub fn rehearsed(mut launch: Launch) -> Launch {
+    if let Some(change) = *LAUNCHES.lock().expect("nobody panics") {
+        change(&mut launch);
+    }
+    launch
+}
 
 /// Milliseconds that the clock of the hidden clips is ahead.
 pub static LATER: AtomicI64 = AtomicI64::new(0);
@@ -167,6 +185,7 @@ mod opening;
 mod pasting;
 mod preview;
 mod rows;
+mod sandbox;
 mod screenshots;
 mod settings;
 mod speed;
@@ -494,6 +513,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("previewing", &|| previewing(mtm, &board)),
             ("decoding", &|| decoding(mtm, &board, &dir)),
             ("reading", &|| reading(mtm, &board)),
+            ("sandboxed", &|| sandboxed(mtm, &board, &dir)),
             ("arranging", &|| arranging(mtm, &board)),
             ("selecting", &|| selecting(mtm, &board)),
             ("editing", &|| editing(mtm, &board)),

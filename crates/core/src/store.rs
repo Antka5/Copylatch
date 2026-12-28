@@ -639,6 +639,19 @@ impl Store {
             .optional()
     }
 
+    /// Whether reading an image went wrong at least once, and never went well.
+    pub fn has_failed(&self, id: i64) -> Result<bool> {
+        self.db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM texts WHERE clip = ?1 AND text IS NULL)")?
+            .query_row([id], |r| r.get(0))
+    }
+
+    /// Where the history really is, whatever happens later to a link that led there. SQLite
+    /// followed it when it opened the file. None for one in memory.
+    pub fn file(&self) -> Option<PathBuf> {
+        self.db.path().filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
     /// Whether an image was already read, even if nothing was in it.
     pub fn is_read(&self, id: i64) -> Result<bool> {
         self.db

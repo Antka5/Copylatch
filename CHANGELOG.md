@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.1
+
+- Long previews and searches in a wide panel usually take less memory on sharp screens.
+- The text in images is normally read in a sandbox, away from your history.
+
+### Details
+
+- On a sharp (Retina) screen, the preview of a long text could take about 100 MB more, and some of it stayed after closing. Fixed from macOS 15; on macOS 14 nothing changes.
+- From macOS 26 a search in a wide panel did the same. While you type a very long search, on a very wide sharp screen, it still can.
+- In the sandbox your history is closed to reading, and so are the known ways to the network. If macOS cannot start it, the text is usually read as before.
+
 ## 0.9.0
 
 - The panel opens faster, and searches take less time.

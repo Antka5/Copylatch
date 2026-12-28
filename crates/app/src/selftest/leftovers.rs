@@ -2,14 +2,18 @@
 
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const FOLDER: &str = "copylatch-self-test-";
 
 /// A name that no other test ever has: the numbers of processes come back.
 pub(super) fn new_name() -> String {
+    // The clock can say the same twice in a row.
+    static MADE: AtomicU64 = AtomicU64::new(0);
     let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("after 1970");
-    format!("{FOLDER}{}-{}", std::process::id(), now.as_nanos())
+    let time = now.as_nanos() + u128::from(MADE.fetch_add(1, Ordering::Relaxed));
+    format!("{FOLDER}{}-{time}", std::process::id())
 }
 
 /// If something is there already it is not ours, and the test ends.

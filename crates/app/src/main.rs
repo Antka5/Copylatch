@@ -37,6 +37,10 @@ fn main() {
     if std::env::args_os().nth(1).is_some_and(|a| a == reader::ARGUMENT) {
         reader::read_and_exit();
     }
+    #[cfg(feature = "self-test")]
+    if std::env::args_os().nth(1).is_some_and(|a| a == selftest::INSIDE) {
+        selftest::inside();
+    }
     if std::env::args_os().nth(1).is_some_and(|a| a == login::ARGUMENT) {
         login::open_and_exit();
     }

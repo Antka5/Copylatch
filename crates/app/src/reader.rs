@@ -4,6 +4,10 @@
 //! process: this same program, called with an argument nobody else uses. It gets one
 //! image, writes the text and ends. The app itself never uses that framework.
 //!
+//! A picture comes from anywhere, and decoding it is where an attack would begin. So that
+//! process runs in a sandbox, `reader.sb`, and says when it is there: only then it gets the
+//! picture. Where the sandbox does not start, `ask` says what is read without it.
+//!
 //! There is no list of what to do in memory: the history knows which images have not
 //! been read. Those just copied are read at once, the others while nobody uses the Mac.
 
@@ -14,17 +18,29 @@ use copylatch_core::reading::{self, Area, Line, Piece};
 use objc2::msg_send;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyClass, AnyObject};
-use objc2_foundation::{NSArray, NSDictionary, NSError, NSProcessInfo, NSRect, NSString};
+use objc2_foundation::{
+    NSArray, NSBundle, NSDictionary, NSError, NSProcessInfo, NSRect, NSSearchPathDirectory, NSSearchPathDomainMask,
+    NSSearchPathForDirectoriesInDomains, NSString,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::FromRawFd;
-use std::process::{Command, Stdio};
+use std::io::{Error, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::Duration;
 
 pub const ARGUMENT: &str = "--read-image";
+/// After the other one: writes a byte before anything else. Without it nothing changes,
+/// because during an update an older app may start this program, or this app an older one.
+pub const SAY_READY: &str = "--say-ready";
+/// How long the sandbox may take to start. It takes a few hundredths of a second.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 /// Seconds after which macOS ends a reading that never does. The first one
 /// prepares the model and has taken 37 on a fast Mac: nothing waits for it, but cutting
@@ -44,9 +60,14 @@ const PAUSE: i64 = 5 * SECOND;
 /// After a failure, which may come from the Mac and not from the image.
 const REST: i64 = 10 * 60 * SECOND;
 
+/// Whether a sandbox has started since the app opened. Then it does on this Mac.
+pub static STARTED: AtomicBool = AtomicBool::new(false);
+
 type Answer = (i64, Result<String, String>);
 
 pub struct Reader {
+    /// The folder of the history, without links, as it was when the history was opened.
+    folder: Option<PathBuf>,
     answers: (Sender<Answer>, Receiver<Answer>),
     /// One image at a time.
     busy: Cell<bool>,
@@ -66,8 +87,9 @@ extern "C" fn answers_ready(_: *mut c_void) {
 }
 
 impl Reader {
-    pub fn new() -> Reader {
+    pub fn new(folder: &Path) -> Reader {
         Reader {
+            folder: folder.canonicalize().ok(),
             answers: channel(),
             busy: Cell::new(false),
             fresh: RefCell::default(),
@@ -144,10 +166,15 @@ impl Reader {
             Ok(all) => all,
             Err(e) => return eprintln!("copylatch: cannot read a clip: {e}"),
         };
+        let private = self.folder.clone().zip(app().store().file());
+        let private = private.map(|(folder, file)| Private { folder, file });
+        // It may be what stopped a reader that had it. In doubt, it is.
+        let failed = app().store().has_failed(id).unwrap_or(true);
         self.busy.set(true);
         let send = self.answers.0.clone();
         std::thread::spawn(move || {
-            let texts: Result<Vec<String>, String> = images.into_iter().map(ask).collect();
+            let texts: Result<Vec<String>, String> =
+                images.into_iter().map(|i| ask(i, private.as_ref(), failed)).collect();
             let texts = texts.map(|t| t.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
             let _ = send.send((id, texts));
             system::trim_memory();
@@ -159,8 +186,9 @@ impl Reader {
         while let Ok((id, found)) = self.answers.1.try_recv() {
             self.busy.set(false);
             self.not_before.set(system::now() + if found.is_ok() { PAUSE } else { REST });
-            // Turned off in the meantime: it is as if it had not started.
-            if !self.wanted() {
+            // Turned off in the meantime: it is as if it had not started. But a failure is
+            // written all the same, because `ask` must know of it.
+            if !self.wanted() && found.is_ok() {
                 continue;
             }
             if let Err(why) = &found {
@@ -192,17 +220,152 @@ impl Reader {
 
 // MARK: Off the main thread
 
+/// What the other process must not see.
+pub struct Private {
+    pub folder: PathBuf,
+    /// The history, which may be elsewhere if there is a link in the folder.
+    pub file: PathBuf,
+}
+
+/// How the other process is started in its sandbox.
+pub struct Launch {
+    pub tool: PathBuf,
+    pub profile: String,
+    pub program: PathBuf,
+    pub arguments: Vec<OsString>,
+    /// The name that macOS gives to the folders where Vision keeps what it prepares.
+    pub name: String,
+    /// Where those folders are.
+    pub caches: PathBuf,
+    pub compiled: PathBuf,
+    pub private: Private,
+    pub patience: Duration,
+}
+
+impl Launch {
+    pub fn new(program: &Path, private: &Private) -> Result<Launch, Error> {
+        let name = NSBundle::mainBundle().bundleIdentifier();
+        let name = name.unwrap_or_else(|| NSProcessInfo::processInfo().processName()).to_string();
+        let caches = NSSearchPathForDirectoriesInDomains(
+            NSSearchPathDirectory::CachesDirectory,
+            NSSearchPathDomainMask::UserDomainMask,
+            true,
+        );
+        let caches = caches.firstObject().map(|p| PathBuf::from(p.to_string())).unwrap_or_default();
+        // Without it Vision could not make its own in there.
+        std::fs::create_dir_all(&caches)?;
+        Ok(Launch {
+            tool: "/usr/bin/sandbox-exec".into(),
+            profile: include_str!("reader.sb").into(),
+            program: program.into(),
+            arguments: [ARGUMENT, SAY_READY].map(OsString::from).into(),
+            name,
+            caches,
+            compiled: compiled()?,
+            private: Private { folder: private.folder.clone(), file: private.file.clone() },
+            patience: PATIENCE,
+        })
+    }
+
+    /// Starts it, and waits until it says that it is there. After an error there is no process.
+    pub fn start(&self) -> Result<Child, Error> {
+        // The rules are about real places. But the last folder keeps its name even if it is a
+        // link: following it would open to writing whatever it leads to.
+        let own = |parent: &Path| parent.canonicalize().map(|p| p.join(&self.name));
+        let program = self.program.canonicalize()?;
+        let (folder, file) = (self.private.folder.clone(), self.private.file.clone());
+        let places = [
+            ("PROGRAM", program.clone()),
+            ("PREPARED", own(&self.caches)?),
+            ("COMPILED", own(&self.compiled)?),
+            ("HISTORY", folder),
+            ("FILE", file),
+        ];
+        let mut command = Command::new(&self.tool);
+        command.arg("-p").arg(&self.profile);
+        for (key, place) in places {
+            let mut value = OsString::from(format!("{key}="));
+            value.push(place);
+            command.arg("-D").arg(value);
+        }
+        let mut child = with_pipes(command.arg(program).args(&self.arguments))?;
+        let why = match said_ready(&mut child, self.patience) {
+            Ok(true) => {
+                STARTED.store(true, Relaxed);
+                return Ok(child);
+            }
+            Ok(false) => None,
+            Err(e) => Some(e),
+        };
+        let _ = child.kill();
+        let status = child.wait()?;
+        Err(why.unwrap_or_else(|| Error::other(status.to_string())))
+    }
+}
+
+/// Where macOS keeps, for this user, what Metal compiles.
+fn compiled() -> Result<PathBuf, Error> {
+    let mut path = vec![0u8; libc::PATH_MAX as usize];
+    // SAFETY: it writes no more than the room there is, and says how much it needed.
+    let long = unsafe { libc::confstr(libc::_CS_DARWIN_USER_CACHE_DIR, path.as_mut_ptr().cast(), path.len()) };
+    if long < 2 || long > path.len() {
+        return Err(Error::other("no folder for caches"));
+    }
+    path.truncate(long - 1);
+    Ok(OsString::from_vec(path).into())
+}
+
+pub fn with_pipes(command: &mut Command) -> Result<Child, Error> {
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
+}
+
+/// Whether the first byte came, before the end of the process.
+fn said_ready(child: &mut Child, patience: Duration) -> Result<bool, Error> {
+    let Some(output) = child.stdout.as_mut() else { return Ok(false) };
+    let end = std::time::Instant::now() + patience;
+    loop {
+        let left = end.saturating_duration_since(std::time::Instant::now()).as_millis() as i32;
+        let mut look = libc::pollfd { fd: output.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+        // SAFETY: one descriptor, which is open.
+        match unsafe { libc::poll(&mut look, 1, left) } {
+            0 => return Err(Error::other("it does not answer")),
+            -1 if Error::last_os_error().raw_os_error() == Some(libc::EINTR) => {}
+            -1 => return Err(Error::last_os_error()),
+            _ => return output.read(&mut [0]).map(|n| n == 1),
+        }
+    }
+}
+
 /// Has another process read an image and waits for the answer. The image goes through a
 /// pipe: it is never in a file, where others could find it.
-fn ask(image: Vec<u8>) -> Result<String, String> {
+///
+/// Without a sandbox only if that does not start, which happens before the picture is sent.
+/// And only if none has started since the app opened, and the clip has never `failed`: a
+/// picture that stopped its reader must not get another one outside.
+///
+/// It would, on a Mac where the sandbox has stopped starting, if the failure was lost: the
+/// app ended before it was written, or could not write it, or a damaged history was
+/// recovered, or the clip was deleted and the picture copied again.
+fn ask(image: Vec<u8>, private: Option<&Private>, failed: bool) -> Result<String, String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(program)
-        .arg(ARGUMENT)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+    let launch = private.ok_or_else(|| Error::other("no place for the history")).and_then(|p| Launch::new(&program, p));
+    #[cfg(feature = "self-test")]
+    let launch = launch.map(crate::selftest::rehearsed);
+    let child = match launch.and_then(|l| l.start()) {
+        Ok(child) => child,
+        Err(why) if failed || STARTED.load(Relaxed) => return Err(format!("its sandbox does not start: {why}")),
+        Err(why) => {
+            eprintln!("copylatch: an image is read without a sandbox, which does not start: {why}");
+            #[cfg(feature = "self-test")]
+            crate::selftest::OUTSIDE.fetch_add(1, Relaxed);
+            with_pipes(Command::new(program).arg(ARGUMENT)).map_err(|e| e.to_string())?
+        }
+    };
+    text_from(child, image)
+}
+
+/// Sends the image and waits for its text.
+pub fn text_from(mut child: Child, image: Vec<u8>) -> Result<String, String> {
     let (input, output) = (child.stdin.take(), child.stdout.take());
     let (Some(mut input), Some(output)) = (input, output) else { return Err("no pipes".into()) };
     let sent = input.write_all(&(image.len() as u64).to_le_bytes()).and_then(|()| input.write_all(&image));
@@ -232,6 +395,9 @@ pub fn read_and_exit() -> ! {
         libc::alarm(LONGEST);
         (File::from_raw_fd(0), File::from_raw_fd(1))
     };
+    if std::env::args_os().nth(2).is_some_and(|a| a == SAY_READY) && output.write_all(b"!").is_err() {
+        exit(1);
+    }
     let mut length = [0; 8];
     let mut image = Vec::new();
     let whole = input.read_exact(&mut length).is_ok() && {

@@ -230,6 +230,7 @@ pub(super) fn measure_reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     println!("     in use: {held:.1} MB after 8 screenshots, and {growth:.2} MB more after 16");
     println!("     each one takes {each:.1} s");
     check!("a queue of images is read to the end", all && found() == 16);
+    check!("each in its sandbox", super::OUTSIDE.load(std::sync::atomic::Ordering::Relaxed) == 0);
     check!(format!("reading adds no more than {MAX_READING_MB} MB to the app"), most.get() - quiet < MAX_READING_MB);
     check!(format!("no growth over {MAX_GROWTH_MB} MB in 8 readings"), growth < MAX_GROWTH_MB);
 }

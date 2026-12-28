@@ -1,0 +1,36 @@
+;; What the process that reads the text in images can do. `reader.rs` starts it with
+;; sandbox-exec and gives the places, all real paths. docs/design.md says why.
+(version 1)
+(allow default)
+
+;; No network, and no other program.
+(deny network*)
+(deny process-fork)
+(deny process-exec*)
+(allow process-exec* (literal (param "PROGRAM")))
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+;; Services of macOS that would do it for others, and the pasteboard. Not all there are.
+(deny mach-lookup
+  (global-name "com.apple.nsurlsessiond")
+  (global-name "com.apple.nsurlsessiond.NSURLSessionProxyService")
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.coreservices.launchservicesd")
+  (global-name "com.apple.coreservices.appleevents")
+  (global-name "com.apple.lsd.open")
+  (global-name "com.apple.pasteboard.1"))
+
+;; It writes only what Vision and Metal prepare the first time. No links in there: the next
+;; time they could lead somewhere else.
+(deny file-write*)
+(allow file-write* (literal "/dev/null") (subpath (param "PREPARED")) (subpath (param "COMPILED")))
+(deny file-write-create (vnode-type SYMLINK))
+
+;; The last ones win. The history may be a link to a file in another folder.
+(deny file-read* file-write*
+  (subpath (param "HISTORY"))
+  (literal (param "FILE"))
+  (literal (string-append (param "FILE") "-wal"))
+  (literal (string-append (param "FILE") "-shm"))
+  (literal (string-append (param "FILE") "-journal")))

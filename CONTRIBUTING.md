@@ -29,7 +29,7 @@ Bug reports, ideas and pull requests are welcome, in English or Italian. For any
 | `crates/app/src/sounds.rs` | The sounds of a copy, made by `scripts/make-sounds.py` |
 | `crates/app/src/strings/` | The texts, one file per language, and the choice of language |
 | `crates/app/src/images.rs` | Thumbnails and PNG conversion with ImageIO |
-| `crates/app/src/reader.rs` | Reads the text in images, in a process of its own |
+| `crates/app/src/reader.rs`, `reader.sb` | Reads the text in images, in a process of its own, and what that process can do |
 | `crates/app/src/selftest/` | Tests that drive the real app. `mod.rs` starts them and has the list of the steps, `helpers.rs` what more than one file uses, and each of the others is about one subject |
 | `site/` | The web page |
 | `trailer/` | The film of the README and of the web page, made with code |

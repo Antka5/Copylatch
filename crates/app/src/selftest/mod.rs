@@ -34,7 +34,7 @@ use helpers::{GIVER, Hand, by_hand, give};
 pub use helpers::{copy, drawing, press, spin, wait};
 use history::{being_alone, clearing, failing, importing, old_name, recovering};
 use look::{aligning, buttons, colors, contrasts, looks, marking, recoloring};
-use memory::{measure, measure_import, measure_large, measure_reading, share_menu};
+use memory::{measure, measure_import, measure_large, measure_reading, measure_sharp, share_menu};
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, Imp, Sel};
 use objc2::{ClassType, MainThreadMarker, msg_send, sel};
@@ -45,6 +45,7 @@ use objc2_app_kit::{
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
 use opening::opening;
 use pasting::{aiming, in_turn, sharing};
+use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
 use sandbox::sandboxed;
@@ -183,6 +184,7 @@ mod look;
 mod memory;
 mod opening;
 mod pasting;
+mod pixels;
 mod preview;
 mod rows;
 mod sandbox;
@@ -463,14 +465,16 @@ pub fn run(mtm: MainThreadMarker) {
     }
     let mut slow = 0;
     if memory {
-        if has("--import") {
+        if has("--sharp") {
+            measure_sharp(mtm, &board);
+        } else if has("--import") {
             measure_import(mtm, &board, &dir);
         } else if !has("--large") {
             measure(mtm, &board);
             measure_reading(mtm, &board);
             measure_import(mtm, &board, &dir);
         }
-        if !has("--import") {
+        if !["--import", "--sharp"].iter().any(|f| has(f)) {
             measure_large(mtm, &board);
         }
     } else if has("--demo") {
@@ -511,6 +515,8 @@ pub fn run(mtm: MainThreadMarker) {
             ("pictures", &|| pictures(mtm, &board, &dir)),
             ("pointing", &|| pointing(mtm, &board)),
             ("previewing", &|| previewing(mtm, &board)),
+            ("on_screen", &|| on_screen(mtm, &board)),
+            ("strips", &strips),
             ("decoding", &|| decoding(mtm, &board, &dir)),
             ("reading", &|| reading(mtm, &board)),
             ("sandboxed", &|| sandboxed(mtm, &board, &dir)),

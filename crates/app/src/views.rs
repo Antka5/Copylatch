@@ -8,7 +8,7 @@ use crate::system;
 use crate::voice;
 use block2::{RcBlock, StackBlock};
 use copylatch_core::{Clip, Hidden, Kind, Sort, Theme, Tint, text};
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Bool, MessageReceiver, ProtocolObject, Sel};
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, available, class, define_class,
@@ -1149,7 +1149,7 @@ define_class!(
             const HEIGHT: f64 = 16.0;
             // SAFETY: asked and used at once, while the field is there.
             let field = unsafe { self.controlView() }.and_then(|v| v.downcast::<SearchField>().ok());
-            let x = field.map_or(Sizes::LEFT, |f| f.ivars().text);
+            let x = field.map_or(Sizes::LEFT, |f| f.ivars().text.get());
             let room = (bounds.size.width - x - CLEAR - CALENDAR).max(0.0);
             rect(bounds.origin.x + x, bounds.mid().y - HEIGHT / 2.0, room, HEIGHT)
         }
@@ -1163,7 +1163,51 @@ define_class!(
 
 pub struct SearchIvars {
     /// Where the text goes, from the left side.
-    text: f64,
+    text: Cell<f64>,
+}
+
+/// How wide a strip of the search field is, and the room around it that macOS draws in.
+const STRIP: f64 = 512.0;
+const AROUND: NSSize = NSSize::new(8.0, 6.0);
+
+define_class!(
+    // SAFETY: NSView may be subclassed and Strip has no Drop.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CopylatchStrip"]
+    /// A part of the search field, drawn by its cell.
+    struct Strip;
+
+    impl Strip {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool { true }
+
+        #[unsafe(method_id(hitTest:))]
+        fn hit(&self, _: NSPoint) -> Option<Retained<NSView>> { None }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            // SAFETY: a view that is drawn has the one it is in.
+            let field = unsafe { self.superview() }.and_then(|v| v.downcast::<SearchField>().ok());
+            let Some((field, cell)) = field.and_then(|f| f.cell().map(|c| (f, c))) else { return };
+            let (at, all) = (self.frame().origin, field.bounds());
+            moved(-at.x, -at.y, || cell.drawWithFrame_inView(all, &field));
+        }
+    }
+);
+
+/// Draws with the origin somewhere else.
+pub fn moved(x: f64, y: f64, draw: impl FnOnce()) {
+    let Some(context) = NSGraphicsContext::currentContext() else { return };
+    context.saveGraphicsState();
+    // SAFETY: a transform for the current context.
+    unsafe {
+        let by: Retained<AnyObject> = msg_send![class!(NSAffineTransform), transform];
+        let _: () = msg_send![&*by, translateXBy: x, yBy: y];
+        let _: () = msg_send![&*by, concat];
+    }
+    draw();
+    context.restoreGraphicsState();
 }
 
 define_class!(
@@ -1176,6 +1220,13 @@ define_class!(
     pub struct SearchField;
 
     impl SearchField {
+        #[unsafe(method_id(initWithFrame:))]
+        fn init(this: Allocated<Self>, frame: NSRect) -> Retained<Self> {
+            let this = this.set_ivars(SearchIvars { text: Cell::new(Sizes::LEFT) });
+            // SAFETY: NSView's designated initializer.
+            unsafe { msg_send![super(this), initWithFrame: frame] }
+        }
+
         #[unsafe(method(cellClass))]
         fn cell_class() -> Option<&'static AnyClass> { Some(SearchCell::class()) }
 
@@ -1200,9 +1251,77 @@ impl SearchField {
     }
 
     pub fn new(mtm: MainThreadMarker, sizes: &Sizes) -> Retained<SearchField> {
-        let this = Self::alloc(mtm).set_ivars(SearchIvars { text: sizes.text() });
-        // SAFETY: NSView's designated initializer.
-        unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] }
+        // SAFETY: NSView's designated initializer, which SearchField has.
+        let this: Retained<SearchField> = unsafe {
+            if available!(macos = 26.0) {
+                let striped: Retained<StripedField> = msg_send![StripedField::alloc(mtm), initWithFrame: NSRect::ZERO];
+                striped.into_super()
+            } else {
+                msg_send![SearchField::alloc(mtm), initWithFrame: NSRect::ZERO]
+            }
+        };
+        this.ivars().text.set(sizes.text());
+        this
+    }
+}
+
+define_class!(
+    // SAFETY: SearchField may be subclassed and StripedField has no Drop.
+    #[unsafe(super(SearchField))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CopylatchStripedField"]
+    /// From macOS 26 the box, the glass and the clear button are one drawing, which on a sharp
+    /// screen can be over 384×384 pixels (docs/design.md). Here strips draw a part each.
+    /// Not before: there macOS makes the box of layers, unless a method that draws is replaced.
+    struct StripedField;
+
+    impl StripedField {
+        /// The strips do it.
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {}
+
+        #[unsafe(method(viewWillDraw))]
+        fn will_draw(&self) {
+            self.strips().iter().for_each(|s| s.setNeedsDisplay(true));
+            // SAFETY: same signature as the overridden method.
+            let _: () = unsafe { msg_send![super(self), viewWillDraw] };
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            // SAFETY: same signature as the overridden method.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.cut();
+        }
+    }
+);
+
+impl StripedField {
+    fn strips(&self) -> Vec<Retained<Strip>> {
+        self.subviews().iter().filter_map(|v| v.downcast::<Strip>().ok()).collect()
+    }
+
+    /// Covers the field with strips, under the text that is being written.
+    fn cut(&self) {
+        let size = self.bounds().size;
+        let wanted = (size.width / STRIP).ceil().max(1.0) as usize;
+        let mut strips = self.strips();
+        for s in strips.drain(wanted.min(strips.len())..) {
+            s.removeFromSuperview();
+        }
+        while strips.len() < wanted {
+            // SAFETY: NSView's designated initializer.
+            let s: Retained<Strip> = unsafe { msg_send![Strip::alloc(self.mtm()), initWithFrame: NSRect::ZERO] };
+            s.setClipsToBounds(true);
+            self.addSubview_positioned_relativeTo(&s, NSWindowOrderingMode::Below, None);
+            strips.push(s);
+        }
+        for (i, s) in strips.iter().enumerate() {
+            let from = if i == 0 { -AROUND.width } else { i as f64 * STRIP };
+            let to = if i + 1 == wanted { size.width + AROUND.width } else { (i + 1) as f64 * STRIP };
+            s.setFrame(rect(from, -AROUND.height, to - from, size.height + 2.0 * AROUND.height));
+            s.setNeedsDisplay(true);
+        }
     }
 }
 

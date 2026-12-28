@@ -8,20 +8,31 @@ use crate::pasteboard::{self, MAX_BYTES};
 use crate::strings::{self, tr};
 use crate::system;
 use crate::views::{self, Flipped, Front, Sizes, Tile, rect};
+use block2::RcBlock;
 use copylatch_core::{Clip, Hidden, Kind, Sum, Together, store::Pieces, text};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, msg_send, sel};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
+use objc2::{
+    AnyThread, ClassType, DefinedClass, Encoding, MainThreadMarker, MainThreadOnly, Message, RefEncode, available,
+    define_class, msg_send, sel,
+};
 use objc2_app_kit::{NSAccessibility, NSAccessibilityFloatingWindowSubrole, NSAccessibilityImageRole};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSButton, NSButtonType, NSControlSize, NSFont,
-    NSImage, NSLineBreakMode, NSPanel, NSScrollView, NSTextAlignment, NSTextField, NSTextView, NSView,
-    NSVisualEffectView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSBezierPath, NSButton, NSButtonType, NSControlSize,
+    NSFont, NSGraphicsContext, NSImage, NSLineBreakMode, NSPanel, NSScrollView, NSTextAlignment, NSTextElement,
+    NSTextField, NSTextLayoutFragment, NSTextLayoutFragmentEnumerationOptions, NSTextLayoutManager,
+    NSTextLayoutManagerDelegate, NSTextLineFragment, NSTextLocation, NSTextView, NSTextViewportLayoutController,
+    NSView, NSViewBoundsDidChangeNotification, NSViewFrameDidChangeNotification, NSVisualEffectView, NSWindow,
+    NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSObject, NSPoint, NSPointInRect, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString};
-use std::cell::{Cell, RefCell};
+use objc2_foundation::{
+    NSCharacterSet, NSNotificationCenter, NSObject, NSObjectProtocol, NSPoint, NSPointInRect, NSRect, NSRunLoop,
+    NSRunLoopCommonModes, NSSize, NSString,
+};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
@@ -854,11 +865,285 @@ fn color_view(mtm: MainThreadMarker, color: [u8; 4], code: &str) -> (Retained<NS
     (Retained::into_super(page), NSSize::new(INNER, y + height - 2.0))
 }
 
+/// Only gives the pointer the type Objective-C expects.
+#[repr(C)]
+struct CgContext {
+    _opaque: [u8; 0],
+}
+
+// SAFETY: matches the encoding of CGContextRef.
+unsafe impl RefEncode for CgContext {
+    const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct("CGContext", &[]));
+}
+
+define_class!(
+    // SAFETY: NSTextLayoutFragment may be subclassed and Undrawn has no Drop.
+    #[unsafe(super(NSTextLayoutFragment))]
+    #[name = "CopylatchUndrawn"]
+    #[ivars = OnceCell<Vec<(usize, usize)>>]
+    /// A paragraph that takes its place and draws nothing: `Pane` does. On its own it is one
+    /// layer, as tall as it is, and on a sharp screen a long one is over 384×384 pixels
+    /// (docs/design.md).
+    struct Undrawn;
+
+    impl Undrawn {
+        #[unsafe(method(drawAtPoint:inContext:))]
+        fn draw(&self, _: NSPoint, _: &CgContext) {}
+    }
+);
+
+impl Undrawn {
+    /// Where a letter has marks one on the other, in units of UTF-16, and how many.
+    fn towers(&self) -> &[(usize, usize)] {
+        self.ivars().get_or_init(|| {
+            // The lines of a paragraph share its text.
+            let line = self.textLineFragments().firstObject();
+            let text = line.map(|l| l.attributedString().string().to_string()).unwrap_or_default();
+            let marks = NSCharacterSet::nonBaseCharacterSet();
+            let (mut found, mut run, mut at) = (Vec::new(), 0, 0);
+            for c in text.chars() {
+                run = if !c.is_ascii() && marks.longCharacterIsMember(c as u32) { run + 1 } else { 0 };
+                match run {
+                    0 | 1 => {}
+                    2 => found.push((at, run)),
+                    _ => found.last_mut().expect("the second one").1 = run,
+                }
+                at += c.len_utf16();
+            }
+            found
+        })
+    }
+
+    /// How many lines over and under its own a line may draw: one, or as many as the marks on
+    /// a letter of it. Each takes about a quarter of a line, and half in some scripts.
+    fn reach(&self, line: &NSTextLineFragment) -> f64 {
+        let towers = self.towers();
+        let place = line.characterRange();
+        let first = towers.partition_point(|(at, _)| *at < place.location);
+        let here = towers[first..].iter().take_while(|(at, _)| *at < place.end());
+        here.map(|(_, marks)| *marks).max().unwrap_or(1) as f64
+    }
+}
+
+define_class!(
+    // SAFETY: NSObject may be subclassed and Undrawing has no Drop.
+    #[unsafe(super(NSObject))]
+    #[name = "CopylatchUndrawing"]
+    /// Makes every paragraph of a layout an `Undrawn`.
+    struct Undrawing;
+
+    unsafe impl NSObjectProtocol for Undrawing {}
+
+    unsafe impl NSTextLayoutManagerDelegate for Undrawing {
+        #[unsafe(method_id(textLayoutManager:textLayoutFragmentForLocation:inTextElement:))]
+        fn paragraph(
+            &self,
+            _: &NSTextLayoutManager,
+            _: &ProtocolObject<dyn NSTextLocation>,
+            text: &NSTextElement,
+        ) -> Retained<NSTextLayoutFragment> {
+            let this = Undrawn::alloc().set_ivars(OnceCell::new());
+            // SAFETY: the designated initializer of the superclass.
+            let this: Retained<Undrawn> =
+                unsafe { msg_send![super(this), initWithTextElement: text, range: text.elementRange().as_deref()] };
+            Retained::into_super(this)
+        }
+    }
+);
+
+define_class!(
+    // SAFETY: NSTextView may be subclassed and PanedText has no Drop.
+    #[unsafe(super(NSTextView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CopylatchPanedText"]
+    /// Tells the panes behind it that its lines have moved. It keeps nothing of its own: AppKit
+    /// makes it, with its scroll view.
+    struct PanedText;
+
+    impl PanedText {
+        #[unsafe(method(textViewportLayoutControllerDidLayout:))]
+        fn laid_out(&self, by: &NSTextViewportLayoutController) {
+            // Up to macOS 26 nothing says that NSTextView has it.
+            if NSTextView::class().instance_method(sel!(textViewportLayoutControllerDidLayout:)).is_some() {
+                // SAFETY: same signature as the overridden method.
+                let _: () = unsafe { msg_send![super(self), textViewportLayoutControllerDidLayout: by] };
+            }
+            if let Some(panes) = Panes::of(self) {
+                panes.again();
+            }
+        }
+    }
+);
+
+/// How tall a pane is. As wide as a preview, on a sharp screen it stays under 384×384 pixels.
+const PANE: f64 = 96.0;
+
+define_class!(
+    // SAFETY: NSView may be subclassed and Pane has no Drop.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CopylatchPane"]
+    #[ivars = Retained<NSTextView>]
+    /// A part of the text in sight.
+    struct Pane;
+
+    impl Pane {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            let text = self.ivars();
+            let (Some(layout), Some(context)) = (text.textLayoutManager(), NSGraphicsContext::currentContext()) else {
+                return;
+            };
+            // What macOS itself would have on show, and a little more on both sides: the
+            // paragraph before a pane can go into it.
+            let Some(shown) = layout.textViewportLayoutController().viewportRange() else { return };
+            let mine = text.convertRect_fromView(self.bounds(), Some(self));
+            let quartz = context.CGContext();
+            let paragraph = RcBlock::new(|p: NonNull<NSTextLayoutFragment>| {
+                // SAFETY: there while the block runs.
+                let p = unsafe { p.as_ref() };
+                let place = p.layoutFragmentFrame();
+                if !shown.containsLocation(&p.rangeInElement().location()) {
+                    return Bool::NO;
+                }
+                // How far it draws. macOS cuts it there too.
+                let mut whole = p.renderingSurfaceBounds();
+                whole.origin.x += place.origin.x;
+                whole.origin.y += place.origin.y;
+                if whole.max().y < mine.origin.y || whole.origin.y > mine.max().y {
+                    return Bool::YES;
+                }
+                let undrawn = p.downcast_ref::<Undrawn>();
+                context.saveGraphicsState();
+                NSBezierPath::clipRect(whole);
+                for line in p.textLineFragments().iter() {
+                    let own = line.typographicBounds();
+                    let (at, over) = (place.origin.y + own.origin.y, own.size.height);
+                    let room = over * undrawn.map_or(1.0, |u| u.reach(&line));
+                    if at + over + room >= mine.origin.y && at - room <= mine.max().y {
+                        line.drawAtPoint_inContext(NSPoint::new(place.origin.x + own.origin.x, at), &quartz);
+                    }
+                }
+                context.restoreGraphicsState();
+                Bool::YES
+            });
+            views::moved(-mine.origin.x, -mine.origin.y, || {
+                let options = NSTextLayoutFragmentEnumerationOptions::EnsuresLayout;
+                let from = shown.location();
+                layout.enumerateTextLayoutFragmentsFromLocation_options_usingBlock(Some(&from), options, &paragraph);
+            });
+        }
+    }
+);
+
+pub struct PanesIvars {
+    text: Retained<NSTextView>,
+    /// The layout only keeps a weak reference.
+    _undrawing: Retained<Undrawing>,
+}
+
+define_class!(
+    // SAFETY: NSView may be subclassed and Panes has no Drop.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "CopylatchPanes"]
+    #[ivars = PanesIvars]
+    /// Behind a text that is not drawn: what of it is in sight, wherever it is scrolled.
+    pub struct Panes;
+
+    impl Panes {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            // SAFETY: same signature as the overridden method.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            let wanted = (size.height / PANE).ceil() as usize;
+            let mut panes = self.subviews().to_vec();
+            panes.drain(wanted.min(panes.len())..).for_each(|p| p.removeFromSuperview());
+            while panes.len() < wanted {
+                let pane = Pane::alloc(self.mtm()).set_ivars(self.ivars().text.clone());
+                // SAFETY: NSView's designated initializer.
+                let pane: Retained<Pane> = unsafe { msg_send![super(pane), initWithFrame: NSRect::ZERO] };
+                pane.setClipsToBounds(true);
+                self.addSubview(&pane);
+                panes.push(Retained::into_super(pane));
+            }
+            for (i, pane) in panes.iter().enumerate() {
+                let y = i as f64 * PANE;
+                pane.setFrame(rect(0.0, y, size.width, (size.height - y).min(PANE)));
+            }
+            self.again();
+        }
+
+        #[unsafe(method(textMoved:))]
+        fn moved(&self, _: Option<&AnyObject>) {
+            // A scroll view only gives a place to the parts it knows.
+            let room = self.ivars().text.enclosingScrollView().map(|s| s.contentView().frame());
+            match room.filter(|r| *r != self.frame()) {
+                Some(room) => self.setFrame(room),
+                None => self.again(),
+            }
+        }
+    }
+);
+
+impl Panes {
+    /// Puts them behind the text of a scroll view, which stops drawing it.
+    fn behind(scroll: &NSScrollView, text: &NSTextView) {
+        let Some(layout) = text.textLayoutManager() else { return };
+        // SAFETY: NSObject's initializer.
+        let undrawing: Retained<Undrawing> = unsafe { msg_send![Undrawing::alloc(), init] };
+        layout.setDelegate(Some(ProtocolObject::from_ref(&*undrawing)));
+        let this = Self::alloc(scroll.mtm()).set_ivars(PanesIvars { text: text.retain(), _undrawing: undrawing });
+        // SAFETY: NSView's designated initializer.
+        let this: Retained<Panes> = unsafe { msg_send![super(this), initWithFrame: scroll.bounds()] };
+        let clip = scroll.contentView();
+        scroll.addSubview_positioned_relativeTo(&this, NSWindowOrderingMode::Below, Some(&clip));
+        clip.setPostsBoundsChangedNotifications(true);
+        clip.setPostsFrameChangedNotifications(true);
+        let center = NSNotificationCenter::defaultCenter();
+        // SAFETY: it has the method, and macOS forgets it when it goes.
+        unsafe {
+            for name in [NSViewBoundsDidChangeNotification, NSViewFrameDidChangeNotification] {
+                center.addObserver_selector_name_object(&this, sel!(textMoved:), Some(name), Some(&clip));
+            }
+        }
+    }
+
+    /// Those behind a text, if it has them.
+    pub fn of(text: &NSTextView) -> Option<Retained<Panes>> {
+        text.enclosingScrollView()?.subviews().iter().find_map(|v| v.downcast::<Panes>().ok())
+    }
+
+    fn again(&self) {
+        self.subviews().iter().for_each(|p| p.setNeedsDisplay(true));
+    }
+}
+
 /// Of a text, all of it up to `MAX_CONTENT`. Beyond that it scrolls.
 pub fn text_view(mtm: MainThreadMarker, s: &str) -> Option<(Retained<NSView>, NSSize)> {
     let font = NSFont::systemFontOfSize(12.0 * Sizes::chosen().scale);
-    let scroll = NSTextView::scrollableTextView(mtm);
+    // On macOS 14 nobody has tried the panes: there macOS draws the text.
+    let paned = available!(macos = 15.0);
+    let scroll: Retained<NSScrollView> = if paned {
+        // SAFETY: a class method of NSTextView, which answers with the class that is asked.
+        unsafe { msg_send![PanedText::class(), scrollableTextView] }
+    } else {
+        NSTextView::scrollableTextView(mtm)
+    };
     let view = scroll.documentView()?.downcast::<NSTextView>().ok()?;
+    if paned {
+        Panes::behind(&scroll, &view);
+    }
     view.setString(&NSString::from_str(s));
     view.setFont(Some(&font));
     view.setTextColor(Some(&views::title_text()));

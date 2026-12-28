@@ -68,6 +68,7 @@ Each test has a folder of its own in the temporary one, `copylatch-self-test-` w
 - `--only editing,naming`, before the folder, runs those steps alone. `--steps` prints their names, one per line, and runs nothing. A script that shares them out should start from there: with a list of its own, it would leave out the next one that is added. Several of these can run at the same time. `--from commands` and `--until commands` run the steps from that one on, and those before it: CI does each half on its own Mac.
 - `--memory --large` only measures large copies from another app.
 - `--memory --import` only measures an import from Maccy.
+- `--memory --sharp` only measures searches and previews of long texts on a sharp screen, at three widths, and looks for drawings large enough to bring in the GPU. The main screen has to be sharp, on and not locked. CI makes one up with `scripts/retina-screen.m`.
 - `-AppleShowScrollBars Always`, before `--self-test`, shows scroll bars all the time and takes room for them, as macOS does with a mouse and as it is on CI.
 - `--keys` and `--share-menu` always need the screen and the keyboard, the first for a few seconds and the second for less than a minute. CI does not run them.
 

@@ -1,8 +1,8 @@
 //! How much memory is used, for `--memory` and `--share-menu`.
 
 use super::helpers::{
-    OtherApp, copy, in_maccy, look_at_board, make_maccy, origin, painting, press, press_in, resized, spin, titles,
-    wait, wait_long, write, written,
+    OtherApp, copy, find, in_maccy, look_at_board, make_maccy, origin, painting, press, press_in, resized, spin,
+    titles, wait, wait_long, write, written,
 };
 use super::{ALERTS, FAILED, HELPER, IMPORTED, LATER, MACCY, REHEARSAL, maccy_history};
 use crate::app::app;
@@ -13,9 +13,12 @@ use copylatch_core::maccy::Left;
 use copylatch_core::{Arrangement, Look, PanelPosition, Query, Settings, uti};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, msg_send};
-use objc2_app_kit::{NSBitmapImageFileType, NSColor, NSEventModifierFlags, NSPasteboard, NSWorkspace};
-use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSDictionary, NSRunLoop, NSString, ns_string};
+use objc2::{MainThreadMarker, available, msg_send};
+use objc2_app_kit::{
+    NSBitmapImageFileType, NSColor, NSEventModifierFlags, NSPasteboard, NSSearchField, NSTextView, NSView, NSWindow,
+    NSWorkspace,
+};
+use objc2_foundation::{NSArray, NSDate, NSDefaultRunLoopMode, NSDictionary, NSRunLoop, NSString, ns_string};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
@@ -31,6 +34,8 @@ const MAX_LEFT_MB: f64 = 3.0;
 const MAX_GROWTH_MB: f64 = 0.5;
 /// In 20 openings: 10 KB for each one. People open the panel all day.
 const MAX_OPENING_GROWTH_MB: f64 = 0.2;
+/// With the panel open. The GPU alone takes 100.
+const MAX_OPEN_MB: f64 = 60.0;
 /// On top of what the usual panel takes while it is open.
 const MAX_LARGE_MB: f64 = 25.0;
 /// Of 56 and 86 MB. What `NSPasteboard` has read stays for as long as it can be pasted.
@@ -100,7 +105,7 @@ fn settled(mtm: MainThreadMarker) -> f64 {
 
 /// Asleep or locked. Then macOS never turns to the GPU, and never ends its
 /// animations: every opening leaves a thread behind, which looks like growth.
-fn display_asleep() -> bool {
+pub(super) fn display_asleep() -> bool {
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
         fn CGMainDisplayID() -> u32;
@@ -233,6 +238,189 @@ pub(super) fn measure_reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     check!("each in its sandbox", super::OUTSIDE.load(std::sync::atomic::Ordering::Relaxed) == 0);
     check!(format!("reading adds no more than {MAX_READING_MB} MB to the app"), most.get() - quiet < MAX_READING_MB);
     check!(format!("no growth over {MAX_GROWTH_MB} MB in 8 readings"), growth < MAX_GROWTH_MB);
+}
+
+/// A drawn layer with more pixels is kept as a surface, and one more soon after it makes macOS
+/// turn to the GPU.
+const SURFACE: usize = 384 * 384;
+
+/// What macOS says that the layers of a view contain.
+#[derive(Default)]
+struct Layers {
+    drawn: usize,
+    /// In pixels, and which one it is.
+    largest: (usize, String),
+    surfaces: Vec<String>,
+    /// What this test cannot tell. A new macOS may have new ones, and then nothing it says
+    /// here would be worth anything.
+    unknown: Vec<String>,
+}
+
+impl Layers {
+    fn of(view: &NSView) -> Layers {
+        let mut all = Layers::default();
+        autoreleasepool(|_| view.layer().iter().for_each(|l| all.add(l)));
+        all
+    }
+
+    fn add(&mut self, layer: &AnyObject) {
+        /// Pictures, colors and the layers of AppKit that have the drawn one inside.
+        const OTHERS: [&str; 4] = ["NSViewBackingLayerContents", "_NSImageLayerContents", "CATintedImage", "CGImage"];
+        // SAFETY: properties of CALayer.
+        let (contents, inside, above) = unsafe {
+            let contents: Option<Retained<AnyObject>> = msg_send![layer, contents];
+            let inside: Option<Retained<NSArray<AnyObject>>> = msg_send![layer, sublayers];
+            let above: Option<Retained<AnyObject>> = msg_send![layer, superlayer];
+            (contents, inside, above)
+        };
+        if let Some(contents) = contents {
+            // SAFETY: every object has it.
+            let said: Retained<NSString> = unsafe { msg_send![&*contents, description] };
+            let said = said.to_string();
+            // `<CABackingStore 0x1 (surface 0xf [2190 70] BGRA8888) (buffer [2190 70] A8)>`
+            let pixels = |part: &str| {
+                let (sides, _) = part.split_once('[')?.1.split_once(']')?;
+                let (w, h) = sides.split_once(' ')?;
+                Some(w.parse::<usize>().ok()? * h.parse::<usize>().ok()?)
+            };
+            let parts: Vec<&str> = said.split('(').skip(1).collect();
+            let drawn = said.starts_with("<CABackingStore ");
+            let sizes: Option<Vec<usize>> = parts.iter().map(|p| pixels(p)).collect();
+            let known = parts.iter().all(|p| p.starts_with("buffer ") || p.starts_with("surface "));
+            match sizes.filter(|_| drawn && known) {
+                // Ready to be drawn in, and with nothing in it.
+                Some(sizes) if sizes.is_empty() => {}
+                Some(sizes) => {
+                    // SAFETY: the view of a layer, if it has one.
+                    let of: Option<Retained<AnyObject>> = above.and_then(|a| unsafe { msg_send![&*a, delegate] });
+                    let name = of.map_or("a layer".into(), |v| v.class().name().to_string_lossy().into_owned());
+                    let most = sizes.into_iter().max().unwrap_or(0);
+                    self.drawn += 1;
+                    if parts.iter().any(|p| p.starts_with("surface ")) {
+                        self.surfaces.push(format!("{name}, {most}"));
+                    }
+                    if most > self.largest.0 {
+                        self.largest = (most, name);
+                    }
+                }
+                None if OTHERS.iter().any(|o| said.trim_start_matches('<').starts_with(o)) => {}
+                None => self.unknown.push(said),
+            }
+        }
+        inside.iter().flat_map(|i| i.iter()).for_each(|l| self.add(&l));
+    }
+
+    /// Something is drawn, all of it is known, and none of it is large.
+    fn wrong(&self) -> Option<String> {
+        let first = |v: &[String]| v.first().cloned();
+        // Before macOS 26 the box of a wide field is larger, but never drawn again nor a surface.
+        let judged = available!(macos = 26.0);
+        (self.drawn == 0)
+            .then(|| "nothing drawn".to_string())
+            .or_else(|| first(&self.unknown).map(|u| format!("unknown: {u}")))
+            .or_else(|| first(&self.surfaces).map(|s| format!("a surface: {s}")))
+            .or_else(|| {
+                (judged && self.largest.0 > SURFACE).then(|| format!("large: {}, {}", self.largest.1, self.largest.0))
+            })
+    }
+}
+
+/// Searches on a sharp screen, where four times the pixels make a layer large, at three widths.
+/// The layers are looked at too: not every Mac takes the memory for them, and none does with
+/// its screen off.
+pub(super) fn measure_sharp(mtm: MainThreadMarker, board: &NSPasteboard) {
+    const WORDS: [&str; 6] = ["lettera", "ricetta", "biglietto", "verbale", "indirizzo", "promemoria"];
+    let awake = !display_asleep();
+    if !awake && super::is_hidden() {
+        return println!("skip: a sharp screen, which has to be on and not locked");
+    }
+    check!("the screen is on", awake);
+    for i in 0..60 {
+        let word = WORDS[i % WORDS.len()];
+        let text = if i < 54 { format!("Testo di prova {i}") } else { format!("{word} di prova. ").repeat(40) };
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, text.as_bytes())]]);
+    }
+    let windows = || app().with_panel(|p| p.windows()).expect("the panel is open");
+    let page = |w: &NSWindow| w.contentView().expect("a page");
+    let show = |word: &str| {
+        autoreleasepool(|_| app().with_panel(|p| p.type_text(&format!("{word} di"))));
+        spin(mtm, 0.3);
+    };
+    for width in [420, 1100, 10_000] {
+        let panel = Arrangement { width: Some(width), height: Some(900), ..Arrangement::default() };
+        app().apply(Settings { position: PanelPosition::Center, panel, ..app().settings() });
+        let (mut most, mut scales, mut wrong) = (0.0f64, Vec::new(), Vec::new());
+        let mut largest = [0; 3];
+        autoreleasepool(|_| app().open_panel(false));
+        spin(mtm, 0.2);
+        let wide = windows().0.frame().size.width;
+        // Of the panel, of the field in it, and of the text of the preview once it is there.
+        // That one has to show the word that was looked for.
+        let mut look = |word: Option<&str>| {
+            autoreleasepool(|_| {
+                most = most.max(footprint());
+                let (panel, side) = windows();
+                scales.push(panel.backingScaleFactor());
+                let field = find::<NSSearchField>(&page(&panel)).remove(0);
+                let mut all = vec![("the panel", Layers::of(&page(&panel))), ("the search", Layers::of(&field))];
+                if let Some(side) = side.filter(|s| word.is_some() && s.isVisible()) {
+                    scales.push(side.backingScaleFactor());
+                    let text = find::<NSTextView>(&page(&side)).pop();
+                    let its = |t: &NSTextView| word.is_some_and(|w| t.string().to_string().starts_with(w));
+                    if text.as_deref().is_some_and(its) {
+                        let room = text.and_then(|t| t.enclosingScrollView());
+                        all.push(("the text of the preview", room.map(|r| Layers::of(&r)).unwrap_or_default()));
+                    }
+                }
+                if let Some(word) = word.filter(|_| all.len() < 3) {
+                    wrong.push(format!("no preview of {word}"));
+                }
+                for (i, (what, layers)) in all.iter().enumerate() {
+                    largest[i] = largest[i].max(layers.largest.0);
+                    wrong.extend(layers.wrong().map(|w| format!("{what}: {w}")));
+                }
+            });
+        };
+        let search = "testo prova";
+        for typed in 1..=search.len() {
+            autoreleasepool(|_| {
+                app().with_panel(|p| p.type_text(&search[..typed]));
+                app().with_panel(|p| p.windows().0.displayIfNeeded());
+            });
+            spin(mtm, 0.05);
+            look(None);
+        }
+        // Slowly enough for each preview to be there before the next one.
+        for word in WORDS {
+            show(word);
+            look(Some(word));
+        }
+        autoreleasepool(|_| app().close_panel());
+        spin(mtm, 0.3);
+        let closed = footprint();
+        println!(
+            "     {wide} points: {most:.1} MB at most, closed {closed:.1} MB, largest layers: {} pixels in the panel, \
+             {} in the search, {} in the preview",
+            largest[0], largest[1], largest[2]
+        );
+        check!(format!("{wide} points: the screen is sharp"), scales.iter().all(|s| *s == 2.0) && !scales.is_empty());
+        check!(format!("all of it is there, and nothing drawn is over {SURFACE} pixels"), wrong.is_empty());
+        wrong.sort();
+        wrong.dedup();
+        wrong.iter().take(4).for_each(|w| println!("     {w}"));
+        check!(format!("under {MAX_OPEN_MB} MB with a search"), most < MAX_OPEN_MB);
+        check!(format!("and under {MAX_USED_MB} MB once it is closed"), closed < MAX_USED_MB);
+    }
+    // The pictures take memory themselves, so they come when everything is measured.
+    app().open_panel(false);
+    let pictures = WORDS.map(|word| {
+        show(word);
+        super::pixels::seen()
+    });
+    app().close_panel();
+    check!("each of those previews shows its own text", {
+        pictures[0].ink() > 1000 && pictures.windows(2).all(|p| p[1].ink() > 1000 && !p[1].same(&p[0]))
+    });
 }
 
 /// The history of Maccy: a thousand clips, a hundred of them Retina screenshots. Twice, and
@@ -454,6 +642,8 @@ pub(super) fn measure(mtm: MainThreadMarker, board: &NSPasteboard) {
     if asleep {
         return println!("skip: growth and large panels, which take a display that is on and not locked");
     }
+    // The large panels are judged by how much more they take, so this one has to be right.
+    check!(format!("with the panel open under {MAX_OPEN_MB} MB"), open < MAX_OPEN_MB);
     check!(format!("no growth over {MAX_OPENING_GROWTH_MB} MB in 20 openings"), growth < MAX_OPENING_GROWTH_MB);
     check!("nor in sharing 10 clips", growth_sharing < MAX_GROWTH_MB);
 

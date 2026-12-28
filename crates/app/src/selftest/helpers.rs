@@ -1171,8 +1171,20 @@ pub(super) fn increase_contrast(on: bool) -> Imp {
 
 /// Saves our own windows, shadows and translucency included.
 pub(super) fn shoot(windows: &[Retained<NSWindow>], path: &Path) -> bool {
+    let options: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
+    // SAFETY: no properties are given.
+    picture_of(windows, true)
+        .and_then(|r| unsafe { r.representationUsingType_properties(NSBitmapImageFileType::PNG, &options) })
+        .is_some_and(|d| std::fs::write(path, d.to_vec()).is_ok())
+}
+
+/// Our own windows as they are on the screen, at its scale. Without the shadow a picture is
+/// exactly as large as its window.
+pub(super) fn picture_of(windows: &[Retained<NSWindow>], shadow: bool) -> Option<Retained<NSBitmapImageRep>> {
     type Create = unsafe extern "C" fn(NSRect, *const c_void, u32) -> *mut c_void;
+    const NO_SHADOW: u32 = 1;
     const BEST_RESOLUTION: u32 = 1 << 3;
+    let options = BEST_RESOLUTION | if shadow { 0 } else { NO_SHADOW };
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFArrayCreate(
@@ -1190,29 +1202,27 @@ pub(super) fn shoot(windows: &[Retained<NSWindow>], path: &Path) -> bool {
     unsafe {
         let f = libc::dlsym(libc::RTLD_DEFAULT, c"CGWindowListCreateImageFromArray".as_ptr());
         if f.is_null() {
-            return false;
+            return None;
         }
         let create: Create = std::mem::transmute(f);
         let array = CFArrayCreate(std::ptr::null(), ids.as_ptr(), ids.len() as isize, std::ptr::null());
         let infinite = f64::INFINITY;
         let null_rect = NSRect::new(NSPoint::new(infinite, infinite), NSSize::new(0.0, 0.0));
         // Now and then macOS has no picture to give, and a moment later it has.
-        let mut image = create(null_rect, array, BEST_RESOLUTION);
+        let mut image = create(null_rect, array, options);
         for _ in 0..3 {
             if image.is_null() {
                 std::thread::sleep(std::time::Duration::from_millis(200));
-                image = create(null_rect, array, BEST_RESOLUTION);
+                image = create(null_rect, array, options);
             }
         }
         CFRelease(array.cast_mut());
         if image.is_null() {
-            return false;
+            return None;
         }
         let rep: Option<Retained<NSBitmapImageRep>> =
             msg_send![NSBitmapImageRep::alloc(), initWithCGImage: image.cast::<CgImage>()];
         CFRelease(image);
-        let options: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
-        rep.and_then(|r| r.representationUsingType_properties(NSBitmapImageFileType::PNG, &options))
-            .is_some_and(|d| std::fs::write(path, d.to_vec()).is_ok())
+        rep
     }
 }

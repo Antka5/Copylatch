@@ -153,6 +153,12 @@ jobs:
       - run: cargo build --release --locked -p copylatch --features self-test
       - name: Memory
         run: target/release/copylatch --self-test --visible --memory
+      # Four times the pixels, and what draws them has to be right there too.
+      - name: On a sharp screen
+        run: |
+          clang -fobjc-arc -framework AppKit scripts/retina-screen.m -o "$RUNNER_TEMP/retina-screen"
+          "$RUNNER_TEMP/retina-screen" target/release/copylatch --self-test --visible --memory --sharp
+          "$RUNNER_TEMP/retina-screen" target/release/copylatch --self-test --visible --only on_screen
 
   # The rules of the repository ask for a check with this name. It passes only if both
   # parts did, or if both were left out because the same files had already passed.

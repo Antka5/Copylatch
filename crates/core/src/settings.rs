@@ -119,6 +119,8 @@ pub struct Settings {
     pub hotkey: Hotkey,
     /// Off by default: it takes a permission that lets an app control the Mac.
     pub paste_directly: bool,
+    /// Remove formatting from text clips when choosing them without Shift.
+    pub plain_text: bool,
     pub position: PanelPosition,
     /// Wins over `position`.
     pub panel: Arrangement,
@@ -161,6 +163,7 @@ impl Default for Settings {
             // Shift-Command-C, the same as Maccy.
             hotkey: Hotkey { key_code: 8, modifiers: modifier::COMMAND | modifier::SHIFT },
             paste_directly: false,
+            plain_text: false,
             position: PanelPosition::Cursor,
             panel: Arrangement::default(),
             look: Look::default(),
@@ -258,6 +261,7 @@ impl Settings {
         vec![
             ("hotkey", format!("{},{}", self.hotkey.key_code, self.hotkey.modifiers)),
             ("paste_directly", b(self.paste_directly)),
+            ("plain_text", b(self.plain_text)),
             ("position", (self.position as i64).to_string()),
             ("panel_spot", self.panel.spot.map(|(x, y)| format!("{x},{y}")).unwrap_or_default()),
             ("panel_width", maybe(self.panel.width)),
@@ -307,6 +311,7 @@ impl Settings {
         Settings {
             hotkey: pair("hotkey").map_or(d.hotkey, |(key_code, modifiers)| Hotkey { key_code, modifiers }),
             paste_directly: flag("paste_directly", d.paste_directly),
+            plain_text: flag("plain_text", d.plain_text),
             position: match map.get("position").map(String::as_str) {
                 Some("1") => PanelPosition::MenuBar,
                 Some("2") => PanelPosition::Center,
@@ -362,6 +367,7 @@ mod tests {
             sound: true,
             sound_name: "drop".into(),
             paste_directly: true,
+            plain_text: true,
             read_images: false,
             text_days: 7,
             ignored_apps: vec!["a.b".into(), "c.d".into()],

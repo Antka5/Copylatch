@@ -6,7 +6,7 @@ use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
 use crate::maccy::Import;
 use crate::panel::{Change, Panel};
-use crate::pasteboard::{self, Origin};
+use crate::pasteboard::{self, Give, Origin};
 use crate::prefs::Prefs;
 use crate::queue::Queue;
 use crate::reader::Reader;
@@ -1533,6 +1533,29 @@ impl App {
         self.ivars().settings.borrow().paste_directly && self.ivars().may_paste.get()
     }
 
+    pub fn removes_format(&self) -> bool {
+        self.ivars().settings.borrow().plain_text
+    }
+
+    /// The command that chooses a formatted clip the other way.
+    pub fn other_way(&self) -> (&'static str, &'static str, Sel) {
+        let t = tr();
+        match (self.removes_format(), self.pastes()) {
+            (false, true) => (t.paste_plain, "doc.plaintext", sel!(pasteOther:)),
+            (false, false) => (t.copy_plain, "doc.plaintext", sel!(copyOther:)),
+            (true, true) => (t.paste_formatted, "doc.richtext", sel!(pasteOther:)),
+            (true, false) => (t.copy_formatted, "doc.richtext", sel!(copyOther:)),
+        }
+    }
+
+    fn gives(&self, shift: bool) -> Give {
+        match (self.removes_format(), shift) {
+            (false, false) | (true, true) => Give::Whole,
+            (false, true) => Give::Text,
+            (true, false) => Give::Unformatted,
+        }
+    }
+
     /// It may have changed in System Settings. Once for each window that opens and each
     /// paste, not for each row.
     pub fn look_at_permission(&self) {
@@ -1544,7 +1567,7 @@ impl App {
     /// Puts the clip back on the pasteboard and, if asked, pastes it. False if it could
     /// not: then the panel stays, and there is nothing to paste. Like the other ways to
     /// choose, not while ⌘V is still to be pressed: it would paste this one instead.
-    pub fn use_clip(&self, id: i64, plain: bool, paste: bool) -> bool {
+    pub fn use_clip(&self, id: i64, shift: bool, paste: bool) -> bool {
         let v = self.ivars();
         if self.is_pasting() {
             return false;
@@ -1555,23 +1578,22 @@ impl App {
             return false;
         }
         let reps = pasteboard::without_lost_file(reps);
-        self.put(&reps, plain, &[id], paste)
+        self.put(&reps, self.gives(shift), &[id], paste)
     }
 
     /// The same for several clips, as a single copy. False also when they do not go
     /// together. They are not a new clip, as the one of `use_clip` is
-    /// not: all of them move to the top. Together they never have a format, whatever
-    /// `plain` says.
-    pub fn use_clips(&self, ids: &[i64], plain: bool, paste: bool) -> bool {
+    /// not: all of them move to the top. Together they never have a format.
+    pub fn use_clips(&self, ids: &[i64], shift: bool, paste: bool) -> bool {
         if let [id] = ids {
-            return self.use_clip(*id, plain, paste);
+            return self.use_clip(*id, shift, paste);
         }
         if self.is_pasting() {
             return false;
         }
         self.ivars().chosen_in.set(self.in_front());
         let Some(reps) = self.together(ids) else { return false };
-        if !self.put(&reps, false, ids, paste) {
+        if !self.put(&reps, Give::Whole, ids, paste) {
             return false;
         }
         if reps.iter().any(|r| r.uti == uti::FILE_URL) {
@@ -1580,10 +1602,10 @@ impl App {
         true
     }
 
-    fn put(&self, reps: &[Representation], plain: bool, ids: &[i64], paste: bool) -> bool {
+    fn put(&self, reps: &[Representation], give: Give, ids: &[i64], paste: bool) -> bool {
         let v = self.ivars();
         let secret = self.any_hidden(ids);
-        if !self.write(reps, plain, secret) {
+        if !self.write(reps, give, secret) {
             self.refused();
             return false;
         }
@@ -1812,7 +1834,7 @@ impl App {
         v.chosen_in.set(self.in_front());
         let Some((mut capture, kind)) = self.changed(id, text) else { return false };
         let taken = self.taken_now();
-        if !self.write(&capture.reps, false, taken.hides && secret_in(&capture, kind).is_some()) {
+        if !self.write(&capture.reps, Give::Whole, taken.hides && secret_in(&capture, kind).is_some()) {
             self.refused();
             return false;
         }
@@ -1872,7 +1894,7 @@ impl App {
         }
         let Some(text) = check("cannot read a clip", v.store.borrow().image_text(id)).flatten() else { return false };
         let text = Representation { item: 0, uti: uti::TEXT.into(), data: text.into_bytes() };
-        if !self.write(&[text], true, false) {
+        if !self.write(&[text], Give::Text, false) {
             self.refused();
             return false;
         }
@@ -1889,9 +1911,9 @@ impl App {
     }
 
     /// False if macOS did not take the contents.
-    fn write(&self, reps: &[Representation], plain: bool, secret: bool) -> bool {
+    fn write(&self, reps: &[Representation], give: Give, secret: bool) -> bool {
         let v = self.ivars();
-        let written = pasteboard::write(&v.board, reps, plain, secret);
+        let written = pasteboard::write(&v.board, reps, give, secret);
         // Our own copy is not a new one.
         v.seen.set(v.board.changeCount());
         v.queue.end();
@@ -2459,16 +2481,16 @@ impl App {
 
     /// The other way to use several clips, whatever they are. The first goes like any
     /// other, and each time one is pasted the next takes its place on the pasteboard.
-    pub fn use_in_turn(&self, ids: &[i64], plain: bool, paste: bool) -> bool {
+    pub fn use_in_turn(&self, ids: &[i64], shift: bool, paste: bool) -> bool {
         let v = self.ivars();
         if let [id] = ids {
-            return self.use_clip(*id, plain, paste);
+            return self.use_clip(*id, shift, paste);
         }
         if self.is_pasting() {
             return false;
         }
         v.chosen_in.set(self.in_front());
-        if !v.queue.start(ids, plain) {
+        if !v.queue.start(ids, self.gives(shift)) {
             self.refused();
             return false;
         }
@@ -2511,8 +2533,8 @@ impl App {
     }
 
     /// The same clip, but no longer for the time of a paste.
-    pub fn put_for_good(&self, id: i64, plain: bool) {
-        if self.write(&self.contents(id).unwrap_or_default(), plain, self.any_hidden(&[id])) {
+    pub fn put_for_good(&self, id: i64, give: Give) {
+        if self.write(&self.contents(id).unwrap_or_default(), give, self.any_hidden(&[id])) {
             self.ivars().current.set(Some((self.ivars().seen.get(), id)));
         }
     }

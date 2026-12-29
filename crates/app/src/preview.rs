@@ -1232,11 +1232,8 @@ fn actions(c: &Clip, panel: &Panel) -> Vec<(String, Sel)> {
             }
         }
         _ if app().has_format(c) => {
-            out.push(if app().pastes() {
-                (tr().paste_plain, sel!(pastePlain:))
-            } else {
-                (tr().copy_plain, sel!(copyPlain:))
-            });
+            let (title, _, action) = app().other_way();
+            out.push((title, action));
         }
         _ => {}
     }

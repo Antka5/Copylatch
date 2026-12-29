@@ -177,6 +177,7 @@ mod clips;
 mod copies;
 mod editing;
 mod footer;
+mod formats;
 mod helpers;
 mod history;
 mod leftovers;
@@ -535,6 +536,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("deleting", &|| deleting(mtm, &board)),
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
+            ("plain_first", &|| formats::plain_first(mtm, &board)),
             ("commands", &|| commands(mtm, &board)),
             ("answering", &|| answering(mtm, &board, &dir, shots.as_deref())),
             ("holding", &|| holding(mtm, &board)),

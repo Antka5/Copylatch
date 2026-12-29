@@ -504,7 +504,7 @@ pub(super) fn choosing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     check!("which has none either", pasted() == "solo RTF" && !offers(uti::RTF));
     let word = Representation { item: 0, uti: uti::RTF.into(), data: rtf.to_vec() };
     check!("nor does it need the text that macOS adds", {
-        crate::pasteboard::write(board, std::slice::from_ref(&word), true, false)
+        crate::pasteboard::write(board, std::slice::from_ref(&word), crate::pasteboard::Give::Text, false)
             && pasted() == "solo RTF"
             && !offers(uti::RTF)
     });

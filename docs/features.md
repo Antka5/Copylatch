@@ -40,6 +40,7 @@
 
 ## Making it yours
 
+- **Plain text by default.** Turn on **Remove formatting from texts** in General, and the texts you choose arrive without their fonts and colors. Hold ⇧ to keep them. Links, images and files stay as they are. Off at first.
 - **Your look.** Light, dark or like the Mac, with the color, the lines per clip and the text size you prefer. The settings show a sample while you choose.
 - **A panel that fits.** Drag it by any empty spot to move it, or by an edge to resize it, and it opens that way from then on. A button takes it back to its usual place and size.
 - **Quiet.** The menu bar icon blinks when something is saved, or when you choose a clip. If something cannot be saved it turns into a warning, and its menu says what. Sound and notifications are there, off by default. If you like sounds, choose one from a menu of nine, all short. Pasting several clips one by one, another sound tells you that you have reached the last.

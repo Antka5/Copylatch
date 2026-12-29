@@ -1,7 +1,7 @@
 //! Reading and writing the system pasteboard.
 
 use crate::queue::Promise;
-use copylatch_core::classify::is_image;
+use copylatch_core::classify::{html_words, is_image};
 use copylatch_core::{Capture, Representation, uti};
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -96,12 +96,27 @@ pub fn has_page(types: &[String]) -> bool {
     types.iter().any(|t| t == uti::CHROMIUM_SOURCE)
 }
 
+/// How much of a clip goes on the pasteboard.
+#[derive(Clone, Copy)]
+pub enum Give {
+    /// Every representation of the clip.
+    Whole,
+    /// Only the texts, as ⇧ does with the box off: for a file with a name, its name.
+    Text,
+    /// Remove text formatting, preserving other representations.
+    Unformatted,
+}
+
+fn is_format(rep: &Representation) -> bool {
+    matches!(rep.uti.as_str(), uti::HTML | uti::RTF)
+}
+
 /// The words of an item that came with no plain text, from its formatted one.
-fn unformatted(item: &[&Representation]) -> Option<String> {
-    let formatted = item.iter().filter(|r| [uti::HTML, uti::RTF].contains(&r.uti.as_str()));
-    let capture = Capture { reps: formatted.map(|r| (*r).clone()).collect(), ..Default::default() };
-    capture.markup_text().or_else(|| {
-        let rtf = NSData::with_bytes(&capture.first(uti::RTF)?.data);
+fn unformatted(item: &[Representation]) -> Option<String> {
+    let get = |kind| item.iter().find(|r| r.uti == kind).map(|r| r.data.as_slice());
+    let html = get(uti::HTML).and_then(|data| std::str::from_utf8(data).ok()).map(html_words);
+    html.filter(|words| !words.is_empty()).or_else(|| {
+        let rtf = NSData::with_bytes(get(uti::RTF)?);
         // SAFETY: nobody asks for the attributes of the document.
         let text =
             unsafe { NSAttributedString::initWithRTF_documentAttributes(NSAttributedString::alloc(), &rtf, None) };
@@ -113,10 +128,9 @@ fn unformatted(item: &[&Representation]) -> Option<String> {
 /// one. The words around a picture or a file are not what was copied.
 pub fn texts(reps: &[Representation]) -> Vec<(u32, String)> {
     let text = |item: &[Representation]| {
-        let all: Vec<&Representation> = item.iter().collect();
-        let plain = all.iter().find(|r| r.uti == uti::TEXT).map(|r| String::from_utf8_lossy(&r.data).into_owned());
-        let other = || all.iter().any(|r| r.uti == uti::FILE_URL || is_image(&r.uti));
-        Some((item[0].item, plain.or_else(|| if other() { None } else { unformatted(&all) })?))
+        let plain = item.iter().find(|r| r.uti == uti::TEXT).map(|r| String::from_utf8_lossy(&r.data).into_owned());
+        let other = || item.iter().any(|r| r.uti == uti::FILE_URL || is_image(&r.uti));
+        Some((item[0].item, plain.or_else(|| if other() { None } else { unformatted(item) })?))
     };
     reps.chunk_by(|a, b| a.item == b.item).filter_map(text).collect()
 }
@@ -126,11 +140,37 @@ pub fn plain_text(reps: &[Representation]) -> String {
     texts(reps).into_iter().map(|(_, text)| text).collect::<Vec<_>>().join("\n")
 }
 
-/// What is used of a clip. With `plain` only its texts, if there are any. A file or a
-/// picture without one would be lost, so then everything stays.
-fn wanted(reps: &[Representation], plain: bool) -> Cow<'_, [Representation]> {
-    if !plain {
+/// Remove HTML and RTF from a text clip, keeping its other contents and item boundaries.
+fn without_format(reps: &[Representation]) -> Cow<'_, [Representation]> {
+    if !reps.iter().any(is_format) || reps.iter().any(|r| r.uti == uti::FILE_URL || is_image(&r.uti)) {
         return Cow::Borrowed(reps);
+    }
+
+    let mut given = Vec::new();
+    for item in reps.chunk_by(|a, b| a.item == b.item) {
+        let text = item.iter().find(|r| r.uti == uti::TEXT);
+        let invalid = text.is_some_and(|r| std::str::from_utf8(&r.data).is_err());
+        let words = if text.is_none() || invalid { unformatted(item) } else { None };
+        let words = words.filter(|words| !words.trim().is_empty());
+        // Keep the original when removing its formatting would leave no usable text or other content.
+        if words.is_none() && (invalid || item.iter().all(is_format)) {
+            given.extend_from_slice(item);
+            continue;
+        }
+        given.extend(item.iter().filter(|r| !is_format(r) && !(invalid && r.uti == uti::TEXT)).cloned());
+        if let Some(words) = words {
+            given.push(Representation { item: item[0].item, uti: uti::TEXT.into(), data: words.into_bytes() });
+        }
+    }
+    Cow::Owned(given)
+}
+
+/// What is used of a clip.
+fn wanted(reps: &[Representation], give: Give) -> Cow<'_, [Representation]> {
+    match give {
+        Give::Whole => return Cow::Borrowed(reps),
+        Give::Unformatted => return without_format(reps),
+        Give::Text => {}
     }
     let texts = texts(reps);
     let mut others = reps.iter().filter(|r| r.uti == uti::FILE_URL || is_image(&r.uti));
@@ -146,9 +186,9 @@ fn wanted(reps: &[Representation], plain: bool) -> Cow<'_, [Representation]> {
 
 /// Replaces the pasteboard contents. False if macOS did not take the new ones. What is
 /// `secret` stays on this Mac, with a marker for the other histories.
-pub fn write(board: &NSPasteboard, reps: &[Representation], plain: bool, secret: bool) -> bool {
+pub fn write(board: &NSPasteboard, reps: &[Representation], give: Give, secret: bool) -> bool {
     let mut items: Vec<(u32, Retained<NSPasteboardItem>)> = Vec::new();
-    for r in wanted(reps, plain).iter() {
+    for r in wanted(reps, give).iter() {
         if items.last().is_none_or(|(n, _)| *n != r.item) {
             items.push((r.item, NSPasteboardItem::new()));
         }
@@ -181,11 +221,11 @@ fn put(board: &NSPasteboard, items: impl Iterator<Item = Retained<NSPasteboardIt
 pub fn promise(
     board: &NSPasteboard,
     reps: &[Representation],
-    plain: bool,
+    give: Give,
     make: impl Fn(u32) -> Retained<Promise>,
 ) -> Option<(isize, Vec<Retained<Promise>>)> {
     let mut items: Vec<(u32, Vec<Retained<NSPasteboardType>>)> = Vec::new();
-    for r in wanted(reps, plain).iter() {
+    for r in wanted(reps, give).iter() {
         let kind = NSString::from_str(&r.uti);
         match items.last_mut() {
             Some((n, kinds)) if *n == r.item => kinds.push(kind),
@@ -207,8 +247,8 @@ pub fn promise(
 }
 
 /// Keeps the promise made for an item.
-pub fn fill(item: &NSPasteboardItem, reps: &[Representation], plain: bool, nth: u32) {
-    for r in wanted(reps, plain).iter().filter(|r| r.item == nth) {
+pub fn fill(item: &NSPasteboardItem, reps: &[Representation], give: Give, nth: u32) {
+    for r in wanted(reps, give).iter().filter(|r| r.item == nth) {
         item.setData_forType(&NSData::with_bytes(&r.data), &NSString::from_str(&r.uti));
     }
 }
@@ -222,7 +262,7 @@ mod tests {
         let rep = |item, uti: &str, data: &[u8]| Representation { item, uti: uti.into(), data: data.into() };
         let plain = |reps: &[Representation]| -> Vec<(u32, String, String)> {
             let text = |r: &Representation| String::from_utf8_lossy(&r.data).into_owned();
-            wanted(reps, true).iter().map(|r| (r.item, r.uti.clone(), text(r))).collect()
+            wanted(reps, Give::Text).iter().map(|r| (r.item, r.uti.clone(), text(r))).collect()
         };
         let text = |item, text: &str| (item, uti::TEXT.to_string(), text.to_string());
         let (html, rtf) = (rep(0, uti::HTML, b"<b>uno</b>"), rep(1, uti::RTF, br"{\rtf1\ansi {\b due}}"));
@@ -234,14 +274,47 @@ mod tests {
         assert_eq!(plain(&all), [text(0, "uno"), text(1, "due"), text(2, "tre")]);
         // The page around a picture is not a text that was copied.
         let picture = [html, rep(0, uti::PNG, b"png")];
-        assert_eq!(*wanted(&picture, true), picture);
-        assert_eq!(wanted(&all, false).len(), 4);
+        assert_eq!(*wanted(&picture, Give::Text), picture);
+        assert_eq!(wanted(&all, Give::Whole).len(), 4);
         // Nor is a file lost for the text next to it, unless it has one of its own.
         let file = [rep(0, uti::FILE_URL, b"file:///uno.txt"), rep(1, uti::HTML, b"<b>due</b>")];
-        assert_eq!(*wanted(&file, true), file);
+        assert_eq!(*wanted(&file, Give::Text), file);
         let image = [rep(0, uti::PNG, b"png"), rep(1, uti::TEXT, b"due")];
-        assert_eq!(*wanted(&image, true), image);
+        assert_eq!(*wanted(&image, Give::Text), image);
         let named = [&[file[0].clone(), rep(0, uti::TEXT, b"uno.txt")][..], &file[1..]].concat();
         assert_eq!(plain(&named), [text(0, "uno.txt"), text(1, "due")]);
+    }
+
+    #[test]
+    fn removing_format_recovers_words_from_invalid_text() {
+        let rep = |uti: &str, data: &[u8]| Representation { item: 0, uti: uti.into(), data: data.into() };
+        let invalid = rep(uti::TEXT, b"\xff");
+        let blank = rep(uti::HTML, b"<style>sheet</style>");
+        let html = rep(uti::HTML, b"<b>Report</b>12");
+        let words = rep(uti::TEXT, b"Report12");
+        assert_eq!(wanted(&[invalid.clone(), html], Give::Unformatted).as_ref(), std::slice::from_ref(&words));
+        let fallback = [invalid, blank.clone()];
+        assert_eq!(*wanted(&fallback, Give::Unformatted), fallback);
+        let rtf = rep(uti::RTF, br"{\rtf1\ansi Report12}");
+        assert_eq!(*wanted(&[blank, rtf], Give::Text), [words]);
+    }
+
+    #[test]
+    fn removing_format_keeps_other_contents_and_each_item() {
+        let rep = |item, uti: &str, data: &[u8]| Representation { item, uti: uti.into(), data: data.into() };
+        let label = rep(0, uti::TEXT, b"Open report");
+        let html = rep(0, uti::HTML, b"<b>Open report</b>");
+        let url = rep(1, uti::URL, b"https://example.com/report");
+        let empty = rep(2, uti::RTF, br"{\rtf1\ansi}");
+        let other_html = rep(3, uti::HTML, b"<p></p>");
+        let rtf = rep(3, uti::RTF, br"{\rtf1\ansi {\b Words}}");
+        let words = rep(3, uti::TEXT, b"Words");
+        let formatted = [label.clone(), html, url.clone(), empty.clone(), other_html, rtf];
+        assert_eq!(*wanted(&formatted, Give::Unformatted), [label.clone(), url, empty, words]);
+
+        for media in [rep(0, uti::FILE_URL, b"file:///tmp/report.pdf"), rep(0, uti::PNG, b"png")] {
+            let item = [media, label.clone(), formatted[1].clone()];
+            assert_eq!(*wanted(&item, Give::Unformatted), item);
+        }
     }
 }

@@ -40,6 +40,7 @@
 
 ## A modo tuo
 
+- **Senza formattazione, se vuoi.** Attiva **Togli la formattazione dai testi** in Generali: i testi che scegli arrivano senza caratteri e colori. Tieni premuto ⇧ per conservarli. Link, immagini e file restano come sono. All’inizio è disattivata.
 - **Come piace a te:** chiara, scura o come il Mac, con il colore, le righe per elemento e la dimensione del testo che preferisci. Mentre scegli, le impostazioni mostrano un esempio.
 - **Un pannello su misura.** Trascinalo da un punto vuoto per spostarlo o da un bordo per ridimensionarlo: da lì in poi si apre così. Un pulsante lo riporta al suo posto e alle dimensioni di sempre.
 - **Non disturba:** l'icona lampeggia a ogni copia, anche quando ne riprendi una vecchia. Se qualcosa non si può salvare diventa un avviso, e il suo menu dice che cosa. Suono e notifiche ci sono, ma partono spenti. Se ti piacciono i suoni, ne scegli uno da un menu di nove, tutti brevi. Quando incolli più elementi uno alla volta, un altro suono ti dice che sei arrivato all'ultimo.

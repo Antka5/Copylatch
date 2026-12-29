@@ -44,11 +44,12 @@ pub const STRINGS: Strings = Strings {
     nothing_yet: "Copy something to get started",
     // Under it, with the real keys in place of ⇧⌘C. One line.
     then_press: |shortcut| format!("Then press {shortcut} to find it here"),
-    // At the bottom of the panel, next to their keys: ↩ copy ⇧↩ plain text ⌘P pin, or
+    // At the bottom of the panel, next to their keys: ↩ copy ⇧↩ plain text or formatted ⌘P pin, or
     // ↩ copy ⌘P pin ⌘⌫ delete.
     key_copy: "copy",
     key_paste: "paste",
     key_plain: "plain text",
+    key_formatted: "formatted",
     key_pin: "pin",
     key_unpin: "unpin",
     // Up and down the list, before anything is selected: ↩ copy ↑↓ choose.
@@ -130,11 +131,13 @@ pub const STRINGS: Strings = Strings {
 
     // Right click on a clip. "Rename" is the word of the Finder. "Copy Text" is for an
     // image with a text in it, and is a button of the preview too, next to "Save…". So is
-    // "as plain text", for a text that has a format.
+    // the action that changes whether a formatted text keeps its formatting.
     paste: "Paste",
     paste_plain: "Paste as Plain Text",
+    paste_formatted: "Paste with Formatting",
     copy: "Copy",
     copy_plain: "Copy as Plain Text",
+    copy_formatted: "Copy with Formatting",
     rename: "Rename",
     copy_text: "Copy Text",
     save_image: "Save Image…",
@@ -244,6 +247,8 @@ pub const STRINGS: Strings = Strings {
     may_not_paste: "Needs your permission to paste",
     allow: "Allow…",
     allow_note: "Opens System Settings. If Copylatch is not in the list, press + and choose it.",
+    remove_format: "Remove formatting from texts",
+    remove_format_note: "Hold ⇧ while choosing to keep it. Images and files stay as they are.",
     on_copy: "When you copy",
     blink: "Blink the menu bar icon",
     play_sound: "Play a sound",

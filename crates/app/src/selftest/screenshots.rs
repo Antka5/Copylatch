@@ -126,18 +126,37 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         app().open_panel(false);
         app().with_panel(|p| p.select_first());
         see_preview(mtm);
-        for (paste_directly, paused) in [(false, true), (true, false), (false, false)] {
-            app().apply(Settings { paste_directly, ..app().settings() });
+        for (paste_directly, paused, plain_text, name) in [
+            (false, true, false, "paused"),
+            (true, false, false, "panel"),
+            (false, false, false, "panel"),
+            (true, false, true, "panel-formatted-paste"),
+            (false, false, true, "panel-formatted-copy"),
+        ] {
+            app().apply(Settings { paste_directly, plain_text, ..app().settings() });
             pause(paused);
-            app().with_panel(|p| p.update_footer());
+            app().with_panel(|p| {
+                p.update_footer();
+                p.update_preview();
+            });
             // Drawn before the picture is taken.
             spin(mtm, 0.05);
             if let Some((main, preview)) = app().with_panel(|p| p.windows()) {
+                if plain_text {
+                    let title = if paste_directly { tr().paste_formatted } else { tr().copy_formatted };
+                    check!(format!("{} shows {title}", l.name()), {
+                        preview
+                            .as_ref()
+                            .and_then(|w| w.contentView())
+                            .is_some_and(|page| find::<NSButton>(&page).iter().any(|b| b.title().to_string() == title))
+                    });
+                }
                 let windows: Vec<_> = [Some(main), preview].into_iter().flatten().collect();
-                look(&windows, if paused { "paused" } else { "panel" });
+                look(&windows, name);
                 astray |= !lined_up();
             }
         }
+        app().apply(Settings { plain_text: false, ..app().settings() });
         app().with_panel(|p| p.step(1));
         see_preview(mtm);
         if let Some((main, preview)) = app().with_panel(|p| p.windows()) {
@@ -185,7 +204,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         for (until, in_turn) in pauses.map(|p| (p, false)).into_iter().chain([(0, true)]) {
             app().pause_until(until);
             if in_turn {
-                app().queue().start(&all, false);
+                app().queue().start(&all, crate::pasteboard::Give::Whole);
             }
             spin(mtm, 0.05);
             if let Some((main, _)) = app().with_panel(|p| p.windows()) {
@@ -195,9 +214,14 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         }
         // And the keys, whatever they are about.
         app().queue().stop();
-        for (paste_directly, name) in [(true, "keys-paste"), (false, "keys")] {
+        for (paste_directly, plain_text, name) in [
+            (true, false, "keys-paste"),
+            (false, false, "keys"),
+            (true, true, "keys-formatted-paste"),
+            (false, true, "keys-formatted-copy"),
+        ] {
             app().close_panel();
-            app().apply(Settings { paste_directly, ..app().settings() });
+            app().apply(Settings { paste_directly, plain_text, ..app().settings() });
             app().open_panel(false);
             let mut said = HashSet::new();
             for about in ["list", "title", "pinned", "pinned-apart", "clip", "together", "apart", "name"] {
@@ -235,6 +259,16 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             }
             check!(format!("{} has keys for all that can be selected", l.name()), said.len() == 8);
             app().with_panel(|p| p.stop_naming(false));
+            if plain_text {
+                app().with_panel(|p| p.select_clip(id));
+                spin(mtm, 0.05);
+                let (main, _) = app().with_panel(|p| p.windows()).expect("the panel is open");
+                check!(format!("{} has room for the format key", l.name()), {
+                    main.minSize().width <= crate::panel::WIDTH
+                        && app().with_panel(|p| p.footer_text().contains(tr().key_formatted)) == Some(true)
+                });
+                look(&[main], &format!("{name}-formatted"));
+            }
         }
         app().with_panel(|p| p.select_first());
         press(mtm, 51, "\u{7f}", NSEventModifierFlags::Command);

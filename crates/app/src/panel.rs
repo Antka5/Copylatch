@@ -824,8 +824,11 @@ define_class!(
                 if self.order(id).is_some() {
                     return self.choose(None, |ids| app().use_clips(ids, false, true));
                 }
-                let plain = self.not_held(NSEvent::modifierFlags_class()).contains(NSEventModifierFlags::Shift);
-                self.use_one(id, plain);
+                let flags = NSEvent::modifierFlags_class();
+                #[cfg(feature = "self-test")]
+                let flags = CLICK_MODIFIERS.get().unwrap_or(flags);
+                let shift = self.not_held(flags).contains(NSEventModifierFlags::Shift);
+                self.use_one(id, shift);
             }
         }
 
@@ -923,8 +926,8 @@ define_class!(
         #[unsafe(method(pasteClip:))]
         fn paste_clip(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, false, true)) }
 
-        #[unsafe(method(pastePlain:))]
-        fn paste_plain(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, true, true)) }
+        #[unsafe(method(pasteOther:))]
+        fn paste_other(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, true, true)) }
 
         #[unsafe(method(pasteOneByOne:))]
         fn paste_one_by_one(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_in_turn(ids, false, true)) }
@@ -932,8 +935,8 @@ define_class!(
         #[unsafe(method(copyClip:))]
         fn copy_clip(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, false, false)) }
 
-        #[unsafe(method(copyPlain:))]
-        fn copy_plain(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, true, false)) }
+        #[unsafe(method(copyOther:))]
+        fn copy_other(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, true, false)) }
 
         #[unsafe(method(copyImageText:))]
         fn copy_image_text(&self, by: Option<&AnyObject>) {
@@ -1070,10 +1073,11 @@ impl About {
             About::List => vec![choose, ("↑↓", t.key_choose)],
             About::Title => vec![("↩", t.key_open), ("↑↓", t.key_choose)],
             About::Clip(clip) => {
-                let plain = clip.formatted.then_some(("⇧↩", t.key_plain));
+                let other =
+                    clip.formatted.then(|| ("⇧↩", if app().removes_format() { t.key_formatted } else { t.key_plain }));
                 let pin = (!clip.hidden).then(|| pin(clip.pinned));
                 let delete = (!clip.formatted).then_some(delete);
-                [Some(choose), plain, pin, delete].into_iter().flatten().collect()
+                [Some(choose), other, pin, delete].into_iter().flatten().collect()
             }
             About::Together => vec![choose, in_turn, delete],
             About::Apart(pinned) => vec![in_turn, pin(pinned), delete],
@@ -1088,8 +1092,8 @@ impl About {
 pub fn keys_of(action: Sel) -> &'static str {
     let all = [
         (sel!(pasteClip:), "↩"),
-        (sel!(pastePlain:), "⇧↩"),
-        (sel!(copyPlain:), "⇧↩"),
+        (sel!(pasteOther:), "⇧↩"),
+        (sel!(copyOther:), "⇧↩"),
         // Also where Return copies: one command, one key.
         (sel!(copyClip:), "⌘C"),
         (sel!(pasteOneByOne:), "⌥↩"),
@@ -1160,6 +1164,11 @@ struct Measured {
 
 thread_local! {
     static MEASURED: RefCell<Option<Measured>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "self-test")]
+thread_local! {
+    static CLICK_MODIFIERS: Cell<Option<NSEventModifierFlags>> = const { Cell::new(None) };
 }
 
 /// Whatever the footer may say, but for the notices with a button.
@@ -3649,8 +3658,8 @@ impl Panel {
     }
 
     /// The same as Return, for the other ways to choose a clip.
-    fn use_one(&self, id: i64, plain: bool) {
-        self.try_with(&[id], |ids| app().use_clips(ids, plain, true));
+    fn use_one(&self, id: i64, shift: bool) {
+        self.try_with(&[id], |ids| app().use_clips(ids, shift, true));
     }
 
     /// Nothing that was asked fails in silence. `f` returns whether it worked.
@@ -3813,18 +3822,18 @@ impl Panel {
     fn add_actions(&self, menu: &NSMenu, id: i64) {
         let Some(clip) = app().store().clip(id).ok().flatten() else { return };
         let add = |title: &str, symbol, action| self.add_action(menu, &[id], title, symbol, action);
-        let formatted = app().has_format(&clip);
-        if app().pastes() {
+        let paste = app().pastes();
+        if paste {
             add(tr().paste, "doc.on.clipboard", sel!(pasteClip:));
-            if formatted {
-                add(tr().paste_plain, "doc.plaintext", sel!(pastePlain:));
-            }
-            add(tr().copy, "doc.on.doc", sel!(copyClip:));
         } else {
             add(tr().copy, "doc.on.doc", sel!(copyClip:));
-            if formatted {
-                add(tr().copy_plain, "doc.plaintext", sel!(copyPlain:));
-            }
+        }
+        if app().has_format(&clip) {
+            let (title, symbol, action) = app().other_way();
+            add(title, symbol, action);
+        }
+        if paste {
+            add(tr().copy, "doc.on.doc", sel!(copyClip:));
         }
         if clip.hidden.is_some() {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
@@ -4209,7 +4218,10 @@ impl Panel {
         window.makeKeyWindow();
         // Queued first: from the press on, the list waits for the button to come up.
         window.postEvent_atStart(&event(NSEventType::LeftMouseUp), true);
+        // Synthetic events do not change the Mac's current modifier keys.
+        let previous = CLICK_MODIFIERS.replace(Some(flags));
         window.sendEvent(&event(NSEventType::LeftMouseDown));
+        CLICK_MODIFIERS.set(previous);
     }
 
     /// The mouse goes to a point of the screen, as the self-tests say.

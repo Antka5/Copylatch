@@ -37,9 +37,9 @@ pub(super) fn opening(mtm: MainThreadMarker, board: &NSPasteboard) {
 /// The narrowest panel and its filters are measured once for the same texts.
 fn widths() {
     let before = strings::language();
-    let look = |(l, paste_directly): (Language, bool)| {
+    let look = |(l, paste_directly, plain_text): (Language, bool, bool)| {
         app().set_language(Some(l));
-        app().apply(Settings { paste_directly, ..app().settings() });
+        app().apply(Settings { paste_directly, plain_text, ..app().settings() });
         app().open_panel(false);
         let window = app().with_panel(|p| p.windows().0).expect("the panel is open");
         let filters = filters(&window.contentView().expect("contents"));
@@ -47,7 +47,10 @@ fn widths() {
         app().close_panel();
         (window.minSize().width, widths)
     };
-    let mut all: Vec<_> = Language::ALL.into_iter().flat_map(|l| [(l, false), (l, true)]).collect();
+    let mut all: Vec<_> = Language::ALL
+        .into_iter()
+        .flat_map(|l| [(l, false, false), (l, true, false), (l, false, true), (l, true, true)])
+        .collect();
     // There and back, and each one twice: the second time there is nothing to measure.
     all.extend(all.clone().into_iter().rev());
     let kept: Vec<_> = all.iter().flat_map(|one| [look(*one), look(*one)]).collect();

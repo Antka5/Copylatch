@@ -107,6 +107,7 @@ enum Field {
     Language,
     Position,
     Paste,
+    PlainText,
     Flash,
     Sound,
     SoundName,
@@ -128,10 +129,11 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Field; 21] = [
+    const ALL: [Field; 22] = [
         Field::Language,
         Field::Position,
         Field::Paste,
+        Field::PlainText,
         Field::Flash,
         Field::Sound,
         Field::SoundName,
@@ -792,6 +794,8 @@ impl Prefs {
         style_note(&v.hint);
         let pasting = self.column(&[&paste, &v.paste_status, &v.hint]);
 
+        let plain = self.checkbox(Field::PlainText, tr().remove_format, s.plain_text);
+        let plain = self.column(&[&plain, &self.note(tr().remove_format_note)]);
         let flash = self.checkbox(Field::Flash, tr().blink, s.flash_icon);
         let sound = self.checkbox(Field::Sound, tr().play_sound, s.sound);
         let names: Vec<String> = sounds::ALL.iter().map(|s| s.name().to_string()).collect();
@@ -816,7 +820,7 @@ impl Prefs {
         file.addArrangedSubview(&self.button(tr().import, sel!(importSettings:)));
         let page = self.page(&[
             &[(tr().shortcut, &shortcut), (tr().open, &position)],
-            &[(tr().on_selection, &pasting), (tr().on_copy, &flash), ("", &sounding), ("", &notifying)],
+            &[(tr().on_selection, &pasting), ("", &plain), (tr().on_copy, &flash), ("", &sounding), ("", &notifying)],
             &[(tr().startup, &login), (tr().language, &language), (tr().settings_file, &file)],
         ]);
         same_width(&[&recorder, &places, &language]);
@@ -1096,6 +1100,7 @@ impl Prefs {
                 s.panel.spot = if usual.is_some() { None } else { self.ivars().spot.get() };
             }
             Field::Paste => s.paste_directly = on,
+            Field::PlainText => s.plain_text = on,
             Field::Flash => s.flash_icon = on,
             Field::Sound => s.sound = on,
             Field::SoundName => {

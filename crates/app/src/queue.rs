@@ -5,7 +5,7 @@
 //! where it is pasted asks for it, and a moment later the next one takes its place.
 
 use crate::app::app;
-use crate::pasteboard;
+use crate::pasteboard::{self, Give};
 use crate::system::{Alarm, Moment};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -30,7 +30,7 @@ const MOST_TRIES: u32 = 3;
 
 pub struct Source {
     clip: i64,
-    plain: bool,
+    give: Give,
     item: u32,
 }
 
@@ -52,7 +52,7 @@ define_class!(
             let (v, queue) = (self.ivars(), app().queue());
             let (clip, rest) = queue.asked(self).unwrap_or((v.clip, REST));
             match app().contents(clip) {
-                Some(reps) => pasteboard::fill(item, &reps, v.plain, v.item),
+                Some(reps) => pasteboard::fill(item, &reps, v.give, v.item),
                 // An empty answer. Moving on would leave this one out without a word.
                 None => queue.unread.set(true),
             }
@@ -89,7 +89,7 @@ impl Past {
 /// The clip on the pasteboard.
 struct Turn {
     clip: i64,
-    plain: bool,
+    give: Give,
     past: Past,
     /// The change count of the pasteboard when it got there.
     count: isize,
@@ -143,17 +143,17 @@ impl Queue {
     }
 
     /// False if the first one could not go on the pasteboard: then nothing has begun.
-    pub fn start(&self, clips: &[i64], plain: bool) -> bool {
+    pub fn start(&self, clips: &[i64], give: Give) -> bool {
         self.begun.set(clips.len());
         self.unread.set(false);
         self.next.replace(clips.iter().copied().collect());
-        self.turn(plain, Past::nothing())
+        self.turn(give, Past::nothing())
     }
 
     /// The next clip. Those deleted in the meantime are skipped. One that cannot be read, or
     /// that macOS does not take, ends everything, and gives false: with the one after it in its place, somebody
     /// would paste the wrong thing.
-    fn turn(&self, plain: bool, past: Past) -> bool {
+    fn turn(&self, give: Give, past: Past) -> bool {
         loop {
             let next = self.next.borrow_mut().pop_front();
             let Some(clip) = next else {
@@ -165,7 +165,7 @@ impl Queue {
                 }
                 break;
             };
-            match self.promise(clip, plain, past, 0) {
+            match self.promise(clip, give, past, 0) {
                 Put::Done => break,
                 Put::Gone => {}
                 Put::Refused => {
@@ -179,8 +179,8 @@ impl Queue {
     }
 
     /// The same, when nobody is looking at the panel.
-    fn turn_or_say(&self, plain: bool, past: Past) {
-        if !self.turn(plain, past) {
+    fn turn_or_say(&self, give: Give, past: Past) {
+        if !self.turn(give, past) {
             app().turn_refused();
         }
     }
@@ -192,7 +192,7 @@ impl Queue {
     }
 
     /// Puts a clip on the pasteboard.
-    fn promise(&self, clip: i64, plain: bool, past: Past, tries: u32) -> Put {
+    fn promise(&self, clip: i64, give: Give, past: Past, tries: u32) -> Put {
         let Some(reps) = app().contents(clip) else {
             // The one before is still there, and would be pasted again. Unless somebody has
             // copied something else.
@@ -205,12 +205,12 @@ impl Queue {
         if reps.is_empty() {
             return Put::Gone;
         }
-        let promise = |item| Promise::new(app().main_thread(), Source { clip, plain, item });
-        let Some((count, promises)) = pasteboard::promise(app().board(), &reps, plain, promise) else {
+        let promise = |item| Promise::new(app().main_thread(), Source { clip, give, item });
+        let Some((count, promises)) = pasteboard::promise(app().board(), &reps, give, promise) else {
             return Put::Refused;
         };
         app().wrote(count);
-        let turn = Turn { clip, plain, past, count, promises, asked: None, tries, last: false };
+        let turn = Turn { clip, give, past, count, promises, asked: None, tries, last: false };
         // Only now, or the pasteboard would still have the promises of the one before.
         self.now.replace(Some(turn));
         Put::Done
@@ -248,10 +248,10 @@ impl Queue {
             app().board().clearContents();
             return self.refused();
         }
-        let now = self.now.borrow().as_ref().filter(|t| !t.last).map(|t| (t.clip, t.plain, t.past, t.asked, t.tries));
-        let Some((clip, plain, past, Some((since, pastes)), tries)) = now else { return };
+        let now = self.now.borrow().as_ref().filter(|t| !t.last).map(|t| (t.clip, t.give, t.past, t.asked, t.tries));
+        let Some((clip, give, past, Some((since, pastes)), tries)) = now else { return };
         if pastes > 0 {
-            self.turn_or_say(plain, Past { since, clip: Some(clip), behind: pastes - 1 });
+            self.turn_or_say(give, Past { since, clip: Some(clip), behind: pastes - 1 });
             // Only now, or the next one would have to wait for the disk.
             app().pasted(clip);
             return;
@@ -262,9 +262,9 @@ impl Queue {
             return;
         }
         let past = Past { since, clip: None, behind: 0 };
-        match self.promise(clip, plain, past, tries) {
+        match self.promise(clip, give, past, tries) {
             Put::Done => {}
-            Put::Gone => self.turn_or_say(plain, past),
+            Put::Gone => self.turn_or_say(give, past),
             Put::Refused => self.refused(),
         }
     }
@@ -280,7 +280,7 @@ impl Queue {
     /// These clips are about to be deleted.
     pub fn forget(&self, clips: &[i64]) {
         self.check();
-        let Some((clip, plain)) = self.now.borrow().as_ref().map(|t| (t.clip, t.plain)) else { return };
+        let Some((clip, give)) = self.now.borrow().as_ref().map(|t| (t.clip, t.give)) else { return };
         let left = {
             let mut next = self.next.borrow_mut();
             next.retain(|c| !clips.contains(c));
@@ -289,7 +289,7 @@ impl Queue {
         if !clips.contains(&clip) {
             app().queue_changed();
         } else if left > 0 {
-            self.turn_or_say(plain, Past::nothing());
+            self.turn_or_say(give, Past::nothing());
         } else {
             // As any other clip that was used and then deleted.
             self.stop();
@@ -299,9 +299,9 @@ impl Queue {
     /// Ends here. The clip whose turn it is stays on the pasteboard, without us.
     pub fn stop(&self) {
         self.check();
-        let now = self.now.borrow().as_ref().map(|t| (t.clip, t.plain));
-        if let Some((clip, plain)) = now {
-            app().put_for_good(clip, plain);
+        let now = self.now.borrow().as_ref().map(|t| (t.clip, t.give));
+        if let Some((clip, give)) = now {
+            app().put_for_good(clip, give);
         }
     }
 

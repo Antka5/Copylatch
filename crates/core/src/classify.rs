@@ -253,25 +253,7 @@ impl Capture {
     /// Readable text for the rare apps that only provide HTML.
     pub fn markup_text(&self) -> Option<String> {
         let html = std::str::from_utf8(&self.first(uti::HTML)?.data).ok()?;
-        let mut out = String::new();
-        let mut in_tag = false;
-        for c in html.chars() {
-            match c {
-                '<' => in_tag = true,
-                '>' if in_tag => {
-                    in_tag = false;
-                    out.push(' ');
-                }
-                c if !in_tag => out.push(c),
-                _ => {}
-            }
-        }
-        for (entity, c) in
-            [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")]
-        {
-            out = out.replace(entity, c);
-        }
-        Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+        Some(html_words(html))
     }
 
     fn guess_source(&self) -> Option<String> {
@@ -298,6 +280,85 @@ pub fn is_image(uti: &str) -> bool {
 
 fn is_web(s: &str) -> bool {
     text::is_link(s) && text::host(s).is_some()
+}
+
+/// Text that can be read from HTML without rendering the document.
+pub fn html_words(mut html: &str) -> String {
+    let (mut out, mut gap) = (String::new(), None);
+    while let Some(c) = html.chars().next() {
+        if let Some(comment) = html.strip_prefix("<!--") {
+            html = comment.split_once("-->").map_or("", |(_, rest)| rest);
+            continue;
+        }
+        if let Some((name, closing, rest)) = html_tag(html) {
+            html = rest;
+            // None of the tags we act on is longer than this.
+            if name.len() > "blockquote".len() {
+                continue;
+            }
+            match name.to_ascii_lowercase().as_str() {
+                "style" | "script" | "title" if !closing => {
+                    let closes = |i| {
+                        let end = i + 2 + name.len();
+                        html.as_bytes().get(i + 2..end).is_some_and(|s| s.eq_ignore_ascii_case(name.as_bytes()))
+                            && html.as_bytes().get(end).is_some_and(|c| c.is_ascii_whitespace() || b">/".contains(c))
+                    };
+                    html = html.match_indices("</").find(|(i, _)| closes(*i)).map_or("", |(i, _)| &html[i..]);
+                }
+                "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "ul" | "ol" | "table"
+                | "blockquote" | "pre" | "section" | "article" | "header" | "footer" => gap = Some('\n'),
+                "td" | "th" if gap != Some('\n') => gap = Some('\t'),
+                _ => {}
+            }
+            continue;
+        }
+        html = &html[c.len_utf8()..];
+        let (c, rest) = if c == '&' { html_entity(html).unwrap_or((c, html)) } else { (c, html) };
+        html = rest;
+        if c.is_whitespace() {
+            gap.get_or_insert(' ');
+            continue;
+        }
+        out.extend(gap.take().filter(|_| !out.is_empty()));
+        out.push(c);
+    }
+    out
+}
+
+fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
+    let tag = html.strip_prefix('<')?;
+    let name = tag.strip_prefix('/').unwrap_or(tag);
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '!' | '?')) {
+        return None;
+    }
+    let name = name.split(|c: char| c.is_ascii_whitespace() || "/>".contains(c)).next()?;
+    let mut quote = None;
+    let end = tag.bytes().position(|c| {
+        match (quote, c) {
+            (None, b'>') => return true,
+            (Some(q), c) if q == c => quote = None,
+            (None, b'\'' | b'"') => quote = Some(c),
+            _ => {}
+        }
+        false
+    });
+    Some((name, tag.starts_with('/'), end.map_or("", |i| &tag[i + 1..])))
+}
+
+fn html_entity(rest: &str) -> Option<(char, &str)> {
+    let body = rest.strip_prefix('#').unwrap_or(rest);
+    let end = rest.len() - body.len() + body.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let tail = rest[end..].strip_prefix(';')?;
+    let entity = &rest[..end];
+    let named = ["nbsp", "lt", "gt", "quot", "amp"].iter().position(|name| *name == entity);
+    let c = if let Some(i) = named {
+        [' ', '<', '>', '"', '&'][i]
+    } else {
+        let digits = entity.strip_prefix('#')?;
+        let (digits, radix) = digits.strip_prefix(['x', 'X']).map_or((digits, 10), |hex| (hex, 16));
+        char::from_u32(u32::from_str_radix(digits, radix).ok()?)?
+    };
+    Some((c, tail))
 }
 
 fn percent_decode(s: &str) -> String {
@@ -461,6 +522,26 @@ mod tests {
     fn html_only() {
         let (c, k) = cap(&[(uti::HTML, "<p>Uno &amp; <b>due</b></p>")]).normalize().unwrap();
         assert_eq!((k, c.title(k).as_str()), (Kind::Text, "Uno & due"));
+    }
+
+    #[test]
+    fn markup_reads_visible_words() {
+        for (html, expected) in [
+            (
+                "<!-- x > y --><STYLE media='a>b'>hidden</style><TiTlE>hidden</TITLE><script>1 > 0</script><b>AB</b>12",
+                "AB12",
+            ),
+            ("<a title='x>y'>A</a><unknown>B</unknown><br/> C <p> D  E </p><div>F</div>", "AB\nC\nD E\nF"),
+            ("<table><tr><th>A</th> <td>B</td></tr><tr><td>C</td><td>D</td></tr></table>", "A\tB\nC\tD"),
+            ("&amp;lt; &lt;&gt; &quot;&#39; &#8217;&#x2019;&nbsp;x &unknown;", "&lt; <> \"' ’’ x &unknown;"),
+            ("keep<style>discard <b>all</b>", "keep"),
+            ("keep<TITLE>discard > all", "keep"),
+            ("keep<!-- discard > all", "keep"),
+            ("keep<script src='>'>a </scripture><b>discard</b>", "keep"),
+            ("a &amp &broken; 2 < 3", "a &amp &broken; 2 < 3"),
+        ] {
+            assert_eq!(cap(&[(uti::HTML, html)]).markup_text().as_deref(), Some(expected), "{html}");
+        }
     }
 
     #[test]

@@ -606,7 +606,7 @@ pub(super) fn settings_pages(mtm: MainThreadMarker) {
     let page = || prefs.window().contentView().expect("contents");
 
     let groups: [(&str, &[f64]); 5] = [
-        (tr().general, &[0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
+        (tr().general, &[0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().appearance, &[0.0, 0.0, 12.0, 0.0]),
         (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0]),
         (tr().privacy, &[0.0, 0.0, 0.0, 12.0]),
@@ -636,6 +636,21 @@ pub(super) fn settings_pages(mtm: MainThreadMarker) {
     prefs.select_tab(0);
     spin(mtm, 0.4);
     heard::listen(true);
+    let plain = find::<NSButton>(&page())
+        .into_iter()
+        .find(|b| b.title().to_string() == tr().remove_format)
+        .expect("the formatting checkbox");
+    check!(
+        "removing formatting is off at first",
+        !app().settings().plain_text && plain.state() == objc2_app_kit::NSControlStateValueOff
+    );
+    // SAFETY: a click with no sender is allowed.
+    unsafe { plain.performClick(None) };
+    check!("the checkbox turns on removal of formatting", app().settings().plain_text);
+    // SAFETY: a click with no sender is allowed.
+    unsafe { plain.performClick(None) };
+    check!("the checkbox turns off removal of formatting again", !app().settings().plain_text);
+
     let keys = system::describe(app().settings().hotkey);
     let button = find::<NSButton>(&page()).into_iter().find(|b| b.title().to_string() == keys).expect("the shortcut");
     let wide = button.frame().size.width;

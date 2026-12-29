@@ -79,8 +79,6 @@ La cronologia si trova in una cartella accessibile solo al tuo utente, ma **non 
 
 ## Come nasce
 
-Copylatch è fatta da due persone, con molto aiuto da Claude, l'intelligenza artificiale di Anthropic, che firma quasi ogni modifica come coautore.
-
 I test usano l'app vera. Copiano, aprono il pannello, premono i suoi tasti e guardano che cosa viene incollato, con appunti e cronologia tutti loro. Altri aprono ogni finestra nelle dieci lingue per trovare i testi che non ci stanno, e misurano la memoria con mille elementi. Partono a ogni pull request, e [puoi lanciarli anche tu](CONTRIBUTING.md#checks).
 
 ## Contribuire

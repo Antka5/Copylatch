@@ -91,13 +91,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is organized and tested,
 
 ## How it is made
 
-Copylatch is made by two people with a lot of help from Claude, the AI by Anthropic, which signs almost every change as co-author.
-
 The tests drive the real app. They copy, open the panel, press its keys and look at what gets pasted, on a pasteboard and with a history of their own. Others open every window in all ten languages to find texts that do not fit, and measure the memory with a thousand clips. They run on every pull request, and [you can run them too](CONTRIBUTING.md#checks).
-
-## Thanks
-
-[Maccy](https://github.com/p0deje/Maccy) is the clipboard manager that inspired this one, and the requests of its users shaped the roadmap. Copylatch does not share code with it.
 
 ## License
 

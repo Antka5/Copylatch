@@ -294,8 +294,12 @@ pub fn is_image(uti: &str) -> bool {
     uti::IMAGES.contains(&uti)
 }
 
-fn is_web(s: &str) -> bool {
-    text::is_link(s) && text::host(s).is_some()
+pub fn is_web(s: &str) -> bool {
+    let s = s.trim();
+    text::is_link(s)
+        && s.split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        && text::host(s).is_some()
 }
 
 /// Text that can be read from HTML without rendering the document.

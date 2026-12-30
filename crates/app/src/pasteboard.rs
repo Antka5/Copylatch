@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 /// Larger copies are left alone: they would only fill the disk. Several clips together
 /// have the same limit.
-pub const MAX_BYTES: usize = 100_000_000;
+pub use copylatch_core::history_file::MAX_BYTES;
 /// Set by macOS on content that arrived from another Apple device.
 const REMOTE: &str = "com.apple.is-remote-clipboard";
 /// Set on what is there only for a moment, so that no history keeps it.

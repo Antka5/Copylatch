@@ -340,6 +340,21 @@ pub const STRINGS: Strings = Strings {
     forever: "Forever",
     no_limit: "No limit",
 
+    history_file: "History file",
+    export_question: "Export the history without encryption?",
+    export_detail: "Anyone who has the file can read every clip in it. Hidden keys and card numbers stay out. Copied files are not in it: only where they are, and any text or picture that was copied with them.",
+    exporting: "Exporting…",
+    not_exported: |n| format!("Not in the file, because damaged or too large: {n}"),
+    history_not_exported: "The history was not exported",
+    history_limits: "The settings of this Mac decide what comes in. To have the rest, change them and import again.",
+    not_history: "This file is not a Copylatch history",
+    history_newer: "This file is from a newer version of Copylatch",
+    history_update: "Update Copylatch, then try again.",
+    file_damaged: "Part of this file is damaged",
+    file_salvaged: "What could be read was imported.",
+    history_unreadable: "The file could not be read",
+    exported: |n| if n == 1 { "1 clip exported".into() } else { format!("{n} clips exported") },
+
     // For those who have Maccy, another clipboard manager: a button in the empty panel, and one
     // in Settings, History, where after "Maccy:" it says only "Import…". Then what they become,
     // and an alert: how many clips came in, how many did not and why. Maccy's

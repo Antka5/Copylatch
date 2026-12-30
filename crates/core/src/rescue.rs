@@ -255,7 +255,7 @@ fn clip(
 }
 
 /// Whether these contents, which have these fingerprints, are those that had `known`.
-fn is_same(c: &Capture, prints: &[[u8; 32]], known: &[u8]) -> bool {
+pub(crate) fn is_same(c: &Capture, prints: &[[u8; 32]], known: &[u8]) -> bool {
     // Up to 0.3.0 the fingerprint of several items was made in another way.
     prints.iter().any(|p| p == known) || c.reps.iter().any(|r| r.item != 0)
 }

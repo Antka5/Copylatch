@@ -17,8 +17,8 @@ use copylatch_core::maccy::{Closed, Left};
 use copylatch_core::{Capture, Hotkey, PanelPosition, Query, Representation, Settings, Store, uti};
 use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::{
-    NSAppearance, NSApplication, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSEventType, NSPasteboard,
-    NSScrollView, NSTextField,
+    NSAccessibility, NSAppearance, NSApplication, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSEventType,
+    NSGridView, NSPasteboard, NSScrollView, NSTextField,
 };
 use objc2_foundation::{NSNotification, NSObjectNSDelayedPerforming, NSString, ns_string};
 use std::collections::HashSet;
@@ -142,7 +142,10 @@ pub(super) fn importing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path,
                 .into_iter()
                 .rfind(|b| b.title().to_string() == title && !b.isHiddenOrHasHiddenAncestor())
         };
-        let button = row(t.import).expect("the button in the settings");
+        let button = find::<NSButton>(&page)
+            .into_iter()
+            .find(|b| b.accessibilityLabel().is_some_and(|l| l.to_string() == t.import_from_maccy))
+            .expect("the Maccy button in the settings");
         STEPS.store(0, Relaxed);
         // SAFETY: a click with no sender is allowed.
         unsafe { button.performClick(None) };
@@ -1152,4 +1155,283 @@ pub(super) fn old_name(dir: &Path) {
     std::fs::write(old.join("history.sqlite"), "newer").expect("history");
     check!("and never replaced", crate::app::history_folder(&support) == new && read(&new) == "from ClipStack");
     check!("nor is the other one touched", read(&old) == "newer");
+}
+
+static HOLD_EXPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+pub fn hold_export(stage: u8) {
+    if HOLD_EXPORT.compare_exchange(stage, stage + 10, Relaxed, Relaxed).is_ok() {
+        while HOLD_EXPORT.load(Relaxed) == stage + 10 {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    use crate::history_file::{self, question};
+    use copylatch_core::history_file::Flaw;
+    use std::{fs, time::Duration};
+    app().close_panel();
+    unpin_all();
+    app().clear();
+    app().finish_erasing();
+    app().apply(Settings::default());
+    let t = tr();
+    let path = dir.join("saved.copylatch");
+    let temp = dir.join("Export");
+    fs::create_dir(&temp).unwrap();
+    fs::write(temp.join("history.sqlite"), "old").unwrap();
+    app().clear();
+    check!("clear removes an abandoned clone", !temp.exists());
+    let ask = question(mtm);
+    check!(
+        "encryption is explained before choosing a location",
+        ask.messageText().to_string() == t.export_question && ask.informativeText().to_string() == t.export_detail
+    );
+    let save = || app().exports().start(path.clone());
+    let load = || app().imports().start_file(path.clone());
+    let said = |title: &str| wait(mtm, &|| !ALERTS.with_borrow(Vec::is_empty)) && ALERTS.take() == [title];
+    ALERTS.take();
+    for maccy in [false, true] {
+        MACCY.set(maccy.then(|| dir.join("absent")));
+        app().open_settings();
+        let prefs = app().prefs().unwrap();
+        prefs.select_tab(2);
+        spin(mtm, 0.4);
+        let page = prefs.window().contentView().unwrap();
+        let grid = find::<NSGridView>(&page);
+        let gaps: Vec<_> =
+            grid.iter().flat_map(|g| (0..g.numberOfRows()).map(|i| g.rowAtIndex(i).topPadding())).collect();
+        check!(
+            "History has its own final group",
+            gaps.len() == 12 + usize::from(maccy) && gaps[11] == 12.0 && (!maccy || gaps[12] == 0.0)
+        );
+        let named = |label: &str| {
+            find::<NSButton>(&page)
+                .into_iter()
+                .find(|b| b.accessibilityLabel().is_some_and(|l| l.to_string() == label))
+                .unwrap()
+        };
+        let file = |title| named(&format!("{}{} {title}", t.history_file, t.colon));
+        let (export, import) = (file(t.export), file(t.import));
+        check!(
+            "History has its own file buttons",
+            export.title().to_string() == t.export && import.title().to_string() == t.import
+        );
+        if maccy {
+            let other = named(t.import_from_maccy);
+            save();
+            check!(
+                "only export says it is busy",
+                !export.isEnabled()
+                    && export.title().to_string() == t.exporting
+                    && import.isEnabled()
+                    && other.isEnabled()
+            );
+            check!("empty history saved", said(&(t.exported)(0)));
+            load();
+            check!(
+                "only file import says it is busy",
+                !export.isEnabled()
+                    && !import.isEnabled()
+                    && !other.isEnabled()
+                    && import.title().to_string() == t.importing
+                    && other.title().to_string() == t.import
+            );
+            check!(
+                "empty history read",
+                said(t.nothing_new) && export.isEnabled() && import.isEnabled() && other.isEnabled()
+            );
+        }
+        prefs.select_tab(0);
+        prefs.window().close();
+        spin(mtm, 0.1);
+    }
+    MACCY.set(None);
+    let key = "ghp_00000001aB3dE5fG7hJ9kL1mN2pQ4rS6tU8v";
+    for text in ["keep", key, "deleted"] {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, text.as_bytes())]]);
+    }
+    app().open_panel(false);
+    app().delete(&[newest()]);
+    save();
+    app().close_panel();
+    app().clear();
+    check!(
+        "clear immediately after Save changes only the live history",
+        said(&(t.exported)(1)) && titles("").is_empty() && !temp.exists()
+    );
+    let bytes = fs::read(&path).unwrap();
+    check!(
+        "hidden and pending deletions are absent",
+        [key, "deleted"].iter().all(|s| !bytes.windows(s.len()).any(|w| w == s.as_bytes()))
+    );
+    load();
+    check!("the file brings just the old clip back", said(&(t.imported)(1)) && titles("") == ["keep"]);
+    load();
+    check!("import twice adds nothing", said(t.nothing_new));
+    for (stage, expected) in [(1, false), (2, true), (3, true)] {
+        fs::write(&path, b"old").unwrap();
+        HOLD_EXPORT.store(stage, Relaxed);
+        save();
+        check!("worker reached publication boundary", wait(mtm, &|| HOLD_EXPORT.load(Relaxed) == stage + 10));
+        let release = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(60));
+            HOLD_EXPORT.store(0, Relaxed);
+        });
+        let result = app().exports().finish_with(Duration::ZERO);
+        release.join().unwrap();
+        spin(mtm, 0.1);
+        let wanted = if expected { &bytes[..] } else { b"old" };
+        check!(
+            format!("publication and quit agree at {stage}"),
+            result == expected && fs::read(&path).unwrap() == wanted && !temp.exists() && !app().exports().is_running()
+        );
+    }
+    save();
+    let kept = copylatch_core::Keep { history: true, settings: true };
+    check!(
+        "uninstall finishes the export before removing data",
+        app().erase_data(kept).is_ok() && !temp.exists() && !app().exports().is_running()
+    );
+    app().open_history_again();
+    check!("the kept history reopens", titles("") == ["keep"]);
+    meddle(dir, "UPDATE reps SET data=CAST('changed' AS BLOB)");
+    save();
+    check!(
+        "quit keeps the history if any clip was missing",
+        !app().exports().finish() && !app().exports().is_running() && !temp.exists()
+    );
+    check!("the file was published without the damaged clip", fs::read(&path).unwrap().len() == 40);
+    save();
+    let start = std::time::Instant::now();
+    while !app().exports().receive() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    check!(
+        "quit also sees a missing clip before its alert",
+        !app().exports().is_running() && !app().exports().finish() && app().exports().finish()
+    );
+    app().apply(Settings { clear_on_quit: true, ..Settings::default() });
+    save();
+    quit(mtm);
+    check!("clearing when quitting waits for an export with everything", titles("") == ["keep"] && !temp.exists());
+    quit(mtm);
+    check!("without an export the next quit clears", titles("").is_empty());
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"whole")]]);
+    save();
+    quit(mtm);
+    check!("a quit clears once everything is in the file", {
+        let file = fs::read(&path).unwrap();
+        titles("").is_empty() && !temp.exists() && file.windows(5).any(|w| w == b"whole")
+    });
+    app().apply(Settings::default());
+    app().clear();
+    app().finish_erasing();
+    spin(mtm, 0.1);
+    ALERTS.take();
+    app().exports().start(dir.join("missing/folder/test.copylatch"));
+    check!("export error", said(t.history_not_exported));
+    for (data, title) in [
+        (b"some other kind of history".as_slice(), t.not_history),
+        (b"Copylatch clips\n\x02\0\0\0", t.history_newer),
+        (b"Copylatch clips\n\x01\0\0\0", t.file_damaged),
+    ] {
+        fs::write(&path, data).unwrap();
+        load();
+        check!(title, said(title));
+    }
+    fs::remove_file(&path).unwrap();
+    load();
+    check!("unreadable file", said(t.history_unreadable));
+    let alert = |end| {
+        history_file::alert(mtm, &maccy::Outcome { new: 0, left: Left { private: 2, unwanted: 3 }, end })
+            .informativeText()
+            .to_string()
+    };
+    check!(
+        "advice is specific to the file",
+        alert(End::File(Flaw::Newer)) == t.history_update
+            && alert(End::Whole).contains(t.history_limits)
+            && alert(End::Damaged).contains(&(t.left_private)(2))
+            && alert(End::NoRoom).contains(t.disk_full)
+    );
+    let now = system::now();
+    let put = |reps: Vec<Representation>, at| {
+        let (c, k) = Capture { reps, ..Default::default() }.normalize().unwrap();
+        app().store_mut().insert(&c, k, None, at).unwrap().id
+    };
+    let rep = |item, uti: &str, data: Vec<u8>| Representation { item, uti: uti.into(), data };
+    for pinned in [false, true] {
+        let secret = put(vec![rep(0, uti::TEXT, key.as_bytes().to_vec())], now);
+        app().store().set_pinned(secret, pinned).unwrap();
+        save();
+        check!("a key kept by hand is exported", app().exports().finish());
+        unpin_all();
+        app().clear();
+        load();
+        if pinned {
+            check!(
+                "a pinned key comes back pinned",
+                said(&(t.imported)(1)) && app().store().clip(newest()).unwrap().unwrap().pinned
+            );
+        } else {
+            check!(
+                "the receiving Mac hides kept keys",
+                said(t.nothing_new) && IMPORTED.take().is_some_and(|o| o.left.private == 1)
+            );
+        }
+    }
+    unpin_all();
+    app().clear();
+    let link = put(vec![rep(0, uti::TEXT, b"https://example.org".to_vec()), rep(1, uti::TEXT, vec![255])], now);
+    check!("only a real link can open", app().source_of(link).is_none());
+    let id = put(vec![rep(0, uti::TEXT, b"page".to_vec())], now);
+    for page in ["file:///tmp/one", "mailto://x"] {
+        meddle(dir, &format!("UPDATE clips SET source_url='{page}' WHERE id={id}"));
+        check!("only web pages can open", app().source_of(id).is_none());
+    }
+    app().clear();
+    let png = painting(16, 16, 0, NSBitmapImageFileType::PNG);
+    put(vec![rep(0, uti::PNG, png)], now - 5000);
+    put(vec![rep(0, uti::TEXT, b"old".to_vec())], now - 3 * 86_400_000);
+    for i in 0..100 {
+        put(vec![rep(0, uti::TEXT, format!("new {i}").into_bytes())], now - i);
+    }
+    save();
+    check!("exported before the settings changed", app().exports().finish());
+    app().clear();
+    app().finish_erasing();
+    STEPS.store(1, Relaxed);
+    load();
+    check!("one step is stored", wait(mtm, &|| titles("").len() == 100));
+    app().apply(Settings { save_images: false, text_days: 1, ..Settings::default() });
+    STEPS.store(u32::MAX, Relaxed);
+    check!(
+        "new ages and kinds apply at storage",
+        said(&(t.imported)(100)) && IMPORTED.take().is_some_and(|o| o.left.unwanted == 2) && titles("").len() == 100
+    );
+    app().apply(Settings::default());
+    app().clear();
+    for file in ["file:///tmp/one", "file:///tmp/two"] {
+        put(vec![rep(u32::MAX, uti::FILE_URL, file.as_bytes().to_vec())], now);
+    }
+    save();
+    check!("export the files", app().exports().finish());
+    app().clear();
+    load();
+    check!("import both files", said(&(t.imported)(2)));
+    let ids: Vec<_> = app().store().rows(&Query::default(), None).unwrap().iter().map(|r| r.id).collect();
+    let all = app().together(&ids).unwrap();
+    use crate::pasteboard::{Give, write};
+    check!("both files go on the private board", write(board, &all, Give::Whole, false));
+    let urls: Vec<_> = board
+        .pasteboardItems()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i.stringForType(&NSString::from_str(uti::FILE_URL)))
+        .map(|s| s.to_string())
+        .collect();
+    check!("the two files paste in order", urls == ["file:///tmp/two", "file:///tmp/one"]);
+    app().clear();
+    app().finish_erasing();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"dopo Maccy")]]);
 }

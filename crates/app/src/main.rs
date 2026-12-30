@@ -6,6 +6,7 @@ mod collecting;
 #[cfg(feature = "self-test")]
 mod demo;
 mod editor;
+mod history_file;
 mod icons;
 mod images;
 mod incoming;

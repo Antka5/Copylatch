@@ -54,6 +54,17 @@ pub struct Found {
 }
 
 impl Found {
+    pub fn fits(&self, s: &Settings, now: i64) -> bool {
+        let days = match self.kind {
+            Kind::Image if !s.save_images => return false,
+            Kind::File if !s.save_files => return false,
+            Kind::Image => s.image_days,
+            Kind::File => s.file_days,
+            Kind::Text | Kind::Link => s.text_days,
+        };
+        self.pinned || days == 0 || self.last_at >= now.saturating_sub(i64::from(days) * DAY_MS)
+    }
+
     pub fn bytes(&self) -> usize {
         self.capture.reps.iter().map(|r| r.data.len()).sum::<usize>() + self.thumb.as_ref().map_or(0, |t| t.png.len())
     }
@@ -255,18 +266,10 @@ impl Maccy {
         let Some((capture, kind)) = c.normalize() else { return Ok(Verdict::Unwanted) };
         let pinned = pin.is_some_and(|p| !p.is_empty());
         let last_at = last.or(first).unwrap_or(now).min(now);
-        let days = match kind {
-            Kind::Image => s.image_days,
-            Kind::File => s.file_days,
-            Kind::Text | Kind::Link => s.text_days,
-        };
-        let old = days > 0 && last_at < now.saturating_sub(i64::from(days) * DAY_MS);
-        if kind == Kind::File && !s.save_files || old && !pinned {
-            return Ok(Verdict::Unwanted);
-        }
         let name = title.filter(|t| pinned && is_name(t, &capture, kind));
         let (first_at, copies) = (first.unwrap_or(last_at).min(last_at), copies.unwrap_or(1).clamp(1, i32::MAX.into()));
-        Ok(Verdict::Keep(Box::new(Found { capture, kind, thumb: None, first_at, last_at, copies, pinned, name })))
+        let found = Found { capture, kind, thumb: None, first_at, last_at, copies, pinned, name };
+        Ok(if found.fits(s, now) { Verdict::Keep(Box::new(found)) } else { Verdict::Unwanted })
     }
 }
 
@@ -389,9 +392,14 @@ impl Store {
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
             forget_cleared(&tx, print, clearing)?;
-            let old = "SELECT id FROM clips WHERE fingerprint = ?1";
-            let id = match tx.query_row(old, [&print[..]], |r| r.get(0)).optional()? {
-                Some(id) => id,
+            let old = "SELECT id, CASE WHEN pin IS NULL THEN bytes ELSE 0 END FROM clips WHERE fingerprint = ?1";
+            let id = match tx.query_row(old, [&print[..]], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?))).optional()? {
+                Some((id, size)) => {
+                    if f.pinned {
+                        used -= size;
+                    }
+                    id
+                }
                 None => {
                     let bytes = f.bytes();
                     if !f.pinned {
@@ -407,12 +415,11 @@ impl Store {
             };
             if f.pinned {
                 pin(&tx, id, &there)?;
-                let named = "SELECT name IS NOT NULL FROM clips WHERE id = ?1";
-                if let Some(name) = &f.name
-                    && !tx.query_row(named, [id], |r| r.get(0))?
-                {
-                    call(&tx, id, name, &there)?;
-                }
+            }
+            if let Some(name) = &f.name
+                && !tx.query_row("SELECT name IS NOT NULL FROM clips WHERE id = ?1", [id], |r| r.get::<_, bool>(0))?
+            {
+                call(&tx, id, name, &there)?;
             }
         }
         tx.commit()?;

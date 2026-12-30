@@ -5,6 +5,7 @@ pub mod classify;
 mod erasing;
 mod finding;
 pub mod hidden;
+pub mod history_file;
 pub mod maccy;
 pub mod query;
 pub mod reading;

@@ -1015,7 +1015,7 @@ fn with_end(path: &Path, end: &str) -> PathBuf {
 
 /// SQLite does not notice everything: noise can also be read as a number in the place of a
 /// text, which nobody has ever written there.
-fn is_damage(e: &rusqlite::Error) -> bool {
+pub(crate) fn is_damage(e: &rusqlite::Error) -> bool {
     use rusqlite::Error::{FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, Utf8Error};
     use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
     matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))

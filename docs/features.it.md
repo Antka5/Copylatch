@@ -33,6 +33,9 @@
 ## Conservare
 
 - **Vieni da Maccy?** Porta con te la sua cronologia, dal pannello vuoto o da **Impostazioni → Cronologia**: date, elementi fissati, i loro nomi e immagini. Quello che Copylatch non salverebbe resta fuori, e Maccy conserva tutto.
+- **Una copia di sicurezza o un nuovo Mac.** In **Impostazioni → Cronologia** puoi esportare un file `.copylatch` e importarlo di nuovo. Conserva i testi con la formattazione, le immagini, le date, i nomi e l’ordine degli elementi fissati. Dei file copiati conserva la posizione e gli eventuali testi o immagini copiati insieme. Trasferisci i file a parte. Puoi portare con te anche le impostazioni, da **Generali**.
+  - **Chiunque abbia il file può leggerlo.** Restano fuori gli elementi eliminati, le chiavi e i numeri di carta nascosti. Una chiave che hai scelto di conservare può esserci.
+  - L’importazione aggiunge elementi alla cronologia. Quelli che hai già possono ricevere un nome se manca o venire fissati. Questo Mac decide cosa salvare, quali app ignorare e quali chiavi nascondere. Gli elementi fissati possono contenere chiavi e non hanno limiti di tempo o spazio. Copylatch ti dice quanti elementi ha lasciato fuori.
 - **Elementi fissati** sempre in cima, nell'ordine che preferisci: trascinali più su o più giù. Con un clic sul loro titolo si nascondono.
 - **Limiti di tempo e spazio.** Scegli per quanti giorni tenere testo, immagini e file, ognuno per conto suo, e uno spazio massimo unico per tutti. Gli elementi fissati non scadono.
 - **Cancella quando esci.** Attivalo in **Impostazioni → Cronologia**: quando esci, fai il logout o spegni il Mac restano solo gli elementi fissati. Un blocco o un aggiornamento di Copylatch non cancellano niente. Se in quel momento il disco non è scrivibile, riprova alla prossima uscita. All’inizio è disattivato.

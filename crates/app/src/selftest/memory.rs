@@ -448,9 +448,19 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     make_maccy(dir, &sql);
     let megabytes = std::fs::metadata(maccy_history().expect("its place")).map_or(0, |m| m.len()) / 1_000_000;
     let (most, longest) = (Cell::new(0.0f64), Cell::new(0.0f64));
-    let import = |clips: u64| {
+    let file = dir.join("full.copylatch");
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    enum Job {
+        Maccy,
+        Save,
+        Load,
+    }
+    use Job::*;
+    let measure = |clips: u64, job: Job| {
         longest.set(0.0);
-        app().store().clear().expect("cleared");
+        if job != Save {
+            app().store().clear().expect("cleared");
+        }
         app().store().release_memory();
         ALERTS.take();
         let start = std::time::Instant::now();
@@ -467,8 +477,14 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
                 highest
             }
         });
-        app().imports().start(false);
-        while app().imports().is_running() && start.elapsed().as_secs() < 120 {
+        let begin = std::time::Instant::now();
+        match job {
+            Maccy => app().imports().start(false),
+            Save => app().exports().start(file.clone()),
+            Load => app().imports().start_file(file.clone()),
+        }
+        longest.set(begin.elapsed().as_secs_f64() * 1000.0);
+        while (app().imports().is_running() || app().exports().is_running()) && start.elapsed().as_secs() < 120 {
             let turn = std::time::Instant::now();
             autoreleasepool(|_| {
                 let until = NSDate::dateWithTimeIntervalSinceNow(0.001);
@@ -482,11 +498,13 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
         most.set(highest.join().expect("measured"));
         spin(mtm, 0.5);
         let said = ALERTS.take();
-        if said != [(tr().imported)(clips)] {
+        let expected = if job == Save { (tr().exported)(clips) } else { (tr().imported)(clips) };
+        if said != [expected.as_str()] {
             println!("     told {said:?}");
         }
-        (said == [(tr().imported)(clips)], took)
+        (said == [expected], took)
     };
+    let import = |clips| measure(clips, Maccy);
     app().close_panel();
     // What macOS keeps for itself after the first pictures and the first alert is not of this.
     let outcome = maccy::Outcome { new: 1, left: Left::default(), end: End::Whole };
@@ -516,6 +534,25 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     check!(format!("nor does what is in use grow over {MAX_GROWTH_MB} MB"), growth < MAX_GROWTH_MB);
     check!(format!("the main thread does not stop for {MAX_STOP_MS} ms in both"), stop < MAX_STOP_MS);
 
+    let portable = |n, job, limit| {
+        let before = settled(mtm);
+        let (done, took) = measure(n, job);
+        let (peak, stop, after) = (most.get() - before, longest.get(), settled(mtm) - before);
+        println!(
+            "     history file {job:?}, {n} clips in {took:.1}s, before {before:.1} MB, peak {peak:+.1} MB, left {after:+.1} MB, longest stop {stop:.1} ms"
+        );
+        check!(format!("file of {n} clips, longest stop under {limit:.1} ms"), done && stop < limit);
+        if n == 1000 {
+            check!(
+                "file transfer stays within the import memory limit",
+                peak < MAX_IMPORT_MB && after < MAX_IMPORT_LEFT_MB
+            );
+        } else {
+            check!("large clips leave no copy behind", after < MAX_LARGE_COPY_MB);
+        }
+    };
+    portable(1000, Save, MAX_STOP_MS);
+    portable(1000, Load, MAX_STOP_MS);
     // Four texts that are too large, and four that are nearly so.
     let large = |i: usize| {
         let half = if i <= 4 { 45_000_000 } else { 15_000_000 } + i;
@@ -530,6 +567,23 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     check!(format!("and they add no more than {MAX_LARGE_IMPORT_MB} MB"), most_mb - quiet < MAX_LARGE_IMPORT_MB);
     check!(format!("nor leave more than {MAX_LARGE_COPY_MB} MB"), after - quiet < MAX_LARGE_COPY_MB);
     MACCY.set(None);
+
+    // Keep the 95 MB copies out of the measurements for Maccy.
+    app().store().clear().unwrap();
+    let mut copy_ms = 0_f64;
+    for byte in *b"ab" {
+        let c = copylatch_core::Capture {
+            reps: vec![copylatch_core::Representation { item: 0, uti: uti::TEXT.into(), data: vec![byte; 95_000_000] }],
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        app().store_mut().insert(&c, copylatch_core::Kind::Text, None, system::now()).unwrap();
+        copy_ms = copy_ms.max(start.elapsed().as_secs_f64() * 1000.0);
+        crate::incoming::free(c.reps.into_iter().next().unwrap().data);
+    }
+    portable(2, Save, MAX_STOP_MS);
+    portable(2, Load, copy_ms * 1.3);
+    std::fs::remove_file(&file).unwrap();
 }
 
 /// A thousand clips, a hundred of them Retina screenshots, then forty openings

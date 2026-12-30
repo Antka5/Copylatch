@@ -184,7 +184,7 @@ mod editing;
 mod footer;
 mod formats;
 mod helpers;
-mod history;
+pub(crate) mod history;
 mod leftovers;
 mod look;
 mod memory;
@@ -469,7 +469,16 @@ pub fn run(mtm: MainThreadMarker) {
     let start = || {
         leftovers::clean_up(&std::env::temp_dir());
         leftovers::make(&dir);
+        let interrupted = given("--only").is_some_and(|s| s.split(',').any(|n| n == "history_file"));
+        let clone = dir.join("Export");
+        if interrupted {
+            std::fs::create_dir(&clone).unwrap();
+            std::fs::write(clone.join("history.sqlite"), "old").unwrap();
+        }
         App::start(mtm, dir.clone(), board.clone(), keys).expect("the app starts");
+        if interrupted {
+            check!("startup removed an unfinished export", !clone.exists());
+        }
         if let Some(shots) = &shots {
             std::fs::create_dir_all(shots).expect("screenshot folder");
         }
@@ -512,6 +521,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("behaviour", &|| behaviour(mtm, &board, &dir)),
             ("welcoming", &|| welcoming(mtm, &board)),
             ("importing", &|| importing(mtm, &board, &dir, shots.as_deref())),
+            ("history_file", &|| history::history_file(mtm, &board, &dir)),
             ("confirming", &|| confirming(mtm, &board)),
             ("notifying", &|| notifying(mtm, &board)),
             ("menu_bar", &|| menu_bar(mtm, &board, shots.as_deref())),

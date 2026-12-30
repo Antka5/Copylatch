@@ -16,7 +16,7 @@
 - **Testi tuoi:** con ⌘N ne scrivi uno nuovo, come una risposta che mandi spesso. Se vuoi gli dai un nome, e resta tra gli elementi fissati, pronto da incollare.
 - **Dà un nome alle cose.** Con ⌘R un elemento diventa «IBAN» o «Indirizzo ufficio», e la lista lo mostra al posto delle prime parole. La ricerca trova sia il nome sia il contenuto, e ciò che incolli non cambia.
 - **Dice da dove viene una copia:** app, data, numero di copie e, quando il browser lo comunica, il sito.
-- **Colori.** Il codice di un colore, come `#FF8800`, mostra il suo colore nell'elenco, e più grande nell'anteprima.
+- **Colori.** Copia un codice come `#FF8800`, `rgb(255, 136, 0)` o `hsl(32, 100%, 50%)` per vedere il colore nell’elenco e più grande nell’anteprima. Fai clic con il tasto destro e scegli **Copia colore come** per cambiare formato. L’opacità resta la stessa e nella cronologia rimane solo l’originale.
 
 ## Usare
 

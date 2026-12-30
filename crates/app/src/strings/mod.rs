@@ -134,6 +134,7 @@ pub struct Strings {
     pub copy_and_delete: &'static str,
     pub rename: &'static str,
     pub copy_text: &'static str,
+    pub copy_color: &'static str,
     pub save_image: &'static str,
     pub share: &'static str,
     pub never_save_from: fn(&str) -> String,

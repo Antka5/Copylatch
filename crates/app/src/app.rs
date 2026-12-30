@@ -2114,11 +2114,16 @@ impl App {
     /// Puts the text inside an image on the pasteboard. It does not become a clip: the
     /// image, which goes to the top, is found by it. False if it could not.
     pub fn copy_image_text(&self, id: i64) -> bool {
+        let Some(text) = check("cannot read a clip", self.store().image_text(id)).flatten() else { return false };
+        self.copy_from(id, text)
+    }
+
+    /// Copy another form of a clip, keeping just the original in the history.
+    pub fn copy_from(&self, id: i64, text: String) -> bool {
         let v = self.ivars();
         if self.is_pasting() {
             return false;
         }
-        let Some(text) = check("cannot read a clip", v.store.borrow().image_text(id)).flatten() else { return false };
         let text = Representation { item: 0, uti: uti::TEXT.into(), data: text.into_bytes() };
         if !self.write(&[text], Give::Text, false) {
             self.refused();

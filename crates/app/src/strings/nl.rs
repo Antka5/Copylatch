@@ -121,6 +121,7 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "Kopieer en verwijder",
     rename: "Wijzig naam",
     copy_text: "Kopieer tekst",
+    copy_color: "Kopieer kleur als",
     save_image: "Bewaar afbeelding…",
     share: "Deel…",
     never_save_from: |app| format!("Bewaar nooit uit {app}"),

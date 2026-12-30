@@ -119,6 +119,7 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "コピーして削除",
     rename: "名称変更",
     copy_text: "テキストをコピー",
+    copy_color: "カラーを別の形式でコピー",
     save_image: "画像を保存…",
     share: "共有…",
     never_save_from: |app| format!("“{app}”からは保存しない"),

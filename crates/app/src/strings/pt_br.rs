@@ -117,6 +117,7 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "Copiar e Apagar",
     rename: "Renomear",
     copy_text: "Copiar Texto",
+    copy_color: "Copiar Cor Como",
     save_image: "Salvar Imagem…",
     share: "Compartilhar…",
     never_save_from: |app| format!("Nunca Salvar de {app}"),

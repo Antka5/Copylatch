@@ -560,6 +560,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
             ("collecting", &|| collecting::collecting(mtm, &board)),
             ("using_up", &|| using_up(mtm, &board, &dir)),
+            ("color_forms", &|| formats::color_forms(mtm, &board)),
             ("plain_first", &|| formats::plain_first(mtm, &board)),
             ("commands", &|| commands(mtm, &board)),
             ("answering", &|| answering(mtm, &board, &dir, shots.as_deref())),

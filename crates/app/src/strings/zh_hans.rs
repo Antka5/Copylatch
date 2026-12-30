@@ -119,6 +119,7 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "拷贝并删除",
     rename: "重新命名",
     copy_text: "拷贝文本",
+    copy_color: "拷贝颜色为",
     save_image: "存储图片…",
     share: "共享…",
     never_save_from: |app| format!("不再存储来自“{app}”的内容"),

@@ -16,7 +16,7 @@
 - **Your own texts.** ⌘N writes a new one, such as a reply you send often. Give it a name if you like: it stays with the pinned clips, ready to paste.
 - **Names.** Call a clip "IBAN" or "Office address" with ⌘R, and the list shows that in place of its first words. The search finds both, and what you paste stays the same.
 - **Where it came from.** App, date, number of copies and, when the browser provides it, the website.
-- **Colors.** A copied color code, such as `#FF8800`, shows its color in the list, and larger in the preview.
+- **Colors.** Copy a code such as `#FF8800`, `rgb(255, 136, 0)` or `hsl(32, 100%, 50%)` to see the color in the list and larger in the preview. Right-click it and choose **Copy Color As** to switch formats. The opacity stays the same and only the original stays in the history.
 
 ## Using
 

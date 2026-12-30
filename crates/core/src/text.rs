@@ -151,7 +151,7 @@ pub fn is_link(s: &str) -> bool {
 /// green, blue and how opaque it is, in sRGB. Without the # it could be a number or
 /// a word, and with four digits it is more often the number of an issue.
 pub fn color(s: &str) -> Option<[u8; 4]> {
-    let digits = s.trim().strip_prefix('#')?;
+    let Some(digits) = s.trim().strip_prefix('#') else { return function(s) };
     if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -163,6 +163,108 @@ pub fn color(s: &str) -> Option<[u8; 4]> {
         8 => Some(code.to_be_bytes()),
         _ => None,
     }
+}
+
+fn function(s: &str) -> Option<[u8; 4]> {
+    if s.len() > 64 || !s.is_ascii() {
+        return None;
+    }
+    let lower = s.trim().strip_suffix(')')?.to_ascii_lowercase();
+    let (name, args) = lower.split_once('(')?;
+    let (x, y, z, alpha) = if args.contains(',') {
+        let mut parts = args.split(',').map(str::trim);
+        let values = (parts.next()?, parts.next()?, parts.next()?, parts.next());
+        if parts.next().is_some() {
+            return None;
+        }
+        values
+    } else {
+        let (three, alpha) = args.split_once('/').map_or((args, None), |(s, a)| (s, Some(a.trim())));
+        let mut parts = three.split_ascii_whitespace();
+        let values = (parts.next()?, parts.next()?, parts.next()?, alpha);
+        if parts.next().is_some() {
+            return None;
+        }
+        values
+    };
+    fn number(s: &str, max: f64) -> Option<f64> {
+        if s.ends_with('.') || !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+            return None;
+        }
+        let n = s.parse::<f64>().ok()?;
+        (n <= max).then_some(n)
+    }
+    let percent = |s: &str| number(s.strip_suffix('%')?, 100.);
+    let a = match alpha {
+        None => 255,
+        Some(a) if a.ends_with('%') => (percent(a)? * 255. / 100.).round() as u8,
+        Some(a) => (number(a, 1.)? * 255.).round() as u8,
+    };
+    let [r, g, b] = match name {
+        "rgb" | "rgba" => {
+            let channel = |s| {
+                if x.ends_with('%') {
+                    Some((percent(s)? * 255. / 100.).round() as u8)
+                } else {
+                    Some(number(s, 255.)?.round() as u8)
+                }
+            };
+            [channel(x)?, channel(y)?, channel(z)?]
+        }
+        "hsl" | "hsla" => from_hsl(number(x.strip_suffix("deg").unwrap_or(x), 360.)?, percent(y)?, percent(z)?),
+        _ => return None,
+    };
+    Some([r, g, b, a])
+}
+
+fn from_hsl(h: f64, s: f64, l: f64) -> [u8; 3] {
+    let a = s / 100. * l.min(100. - l);
+    [0., 8., 4.].map(|n| {
+        let k = (n + h / 30.) % 12.;
+        let v = l - a * (k - 3.).min(9. - k).clamp(-1., 1.);
+        (v * 255. / 100.).round() as u8
+    })
+}
+
+/// Use the shortest precision that still gives the same bytes when copied back.
+pub fn color_forms([r, g, b, a]: [u8; 4]) -> [String; 3] {
+    let mut hex = format!("#{r:02X}{g:02X}{b:02X}");
+    let (suffix, alpha) = if a == 255 {
+        ("", String::new())
+    } else {
+        hex.push_str(&format!("{a:02X}"));
+        let value = f64::from(a) / 255.;
+        let n = (0..=3)
+            .find(|&n| {
+                let scale = 10_f64.powi(n);
+                ((value * scale).round() / scale * 255.).round() as u8 == a
+            })
+            .unwrap() as usize;
+        ("a", format!(", {value:.n$}"))
+    };
+    let [red, green, blue] = [r, g, b].map(f64::from);
+    let hi = red.max(green).max(blue);
+    let lo = red.min(green).min(blue);
+    let d = hi - lo;
+    let l = (hi + lo) * 50. / 255.;
+    let s = if d == 0. { 0. } else { 100. * d / (255. - (hi + lo - 255.).abs()) };
+    let h = 60.
+        * if d == 0. {
+            0.
+        } else if hi == red {
+            ((green - blue) / d).rem_euclid(6.)
+        } else if hi == green {
+            (blue - red) / d + 2.
+        } else {
+            (red - green) / d + 4.
+        };
+    let hsl = if from_hsl(h.round(), s.round(), l.round()) == [r, g, b] {
+        format!("{}, {}%, {}%", h.round(), s.round(), l.round())
+    } else {
+        let tenth = |n: f64| (n * 10.).round() / 10.;
+        format!("{}, {}%, {}%", tenth(h), tenth(s), tenth(l))
+    };
+    [hex, format!("rgb{suffix}({r}, {g}, {b}{alpha})"), format!("hsl{suffix}({hsl}{alpha})")]
 }
 
 /// Host of an address, without "www.".
@@ -324,6 +426,93 @@ mod tests {
         for s in ["##F80", "# F80", "#+80", "#FG8800", "#F80;", "color: #F80", "#F80 #08F", "#è0", "#１２３"] {
             assert_eq!(color(s), None, "{s}");
         }
+    }
+
+    #[test]
+    fn colors_in_words() {
+        let orange = Some([0xFF, 0x88, 0x00, 0xFF]);
+        for s in [
+            "rgb(255, 136, 0)",
+            " RGB(255,136,0)\n",
+            "rgb( 255 136 0 )",
+            "rgba(255, 136, 0, 1)",
+            "rgb(255 136 0 / 100%)",
+            "rgb(100%, 53.3%, 0%)",
+            "hsl(32, 100%, 50%)",
+            "hsl(32deg 100% 50%)",
+        ] {
+            assert_eq!(color(s), orange, "{s}");
+        }
+        for s in ["rgba(255, 136, 0, 0.5)", "rgb(255 136 0 / 50%)", "rgb(255, 136, 0, .5)", "hsla(32, 100%, 50%, 50%)"]
+        {
+            assert_eq!(color(s), Some([0xFF, 0x88, 0x00, 0x80]), "{s}");
+        }
+        assert_eq!(color("hsl(360, 100%, 50%)"), Some([0xFF, 0, 0, 0xFF]));
+        assert_eq!(color("hsl(200, 0%, 100%)"), Some([0xFF; 4]));
+    }
+
+    #[test]
+    fn what_only_looks_like_a_color() {
+        for s in [
+            "rgb",
+            "rgb()",
+            "rgb(1,2)",
+            "rgb(1,2,3,4,5)",
+            "rgb(256,0,0)",
+            "rgb(-1,0,0)",
+            "rgb(+1,0,0)",
+            "rgb(1, 2 3)",
+            "rgb(1 2 3 0.5)",
+            "rgb(1, 2, 3 / 0.5)",
+            "rgb(1 2 3 /)",
+            "rgb(1 2 3 / 1 / 1)",
+            "rgb(1,2,3);",
+            "rgb (1,2,3)",
+            "rgb(1,2,3",
+            "rgb(1,,3)",
+            "rgb(1,2,3,)",
+            "rgb(1, 2%, 3)",
+            "rgb(1,2,3,2)",
+            "rgb(1,2,3,101%)",
+            "rgb(.,0,0)",
+            "rgb(1.2.3,0,0)",
+            "rgb(NaN,0,0)",
+            "rgb(inf,0,0)",
+            "rgb(1e2,0,0)",
+            "rgb(１,２,３)",
+            "r\u{200B}gb(1,2,3)",
+            "rgb(1,2,3) rgb(1,2,3)",
+            "color: rgb(1,2,3)",
+            "hsl(10,20,30)",
+            "hsl(361,20%,30%)",
+            "hsl(10%,20%,30%)",
+            "hsl(10,101%,30%)",
+            "hsl(1rad,20%,30%)",
+            "rgb(1deg,2,3)",
+            "hsv(1,2%,3%)",
+            "è",
+        ] {
+            assert_eq!(color(s), None, "{s}");
+        }
+        assert_eq!(color(&format!("rgb(1,2,{}3)", " ".repeat(60))), None);
+    }
+
+    #[test]
+    fn every_form_is_the_same_color() {
+        assert_eq!(color_forms([0xFF, 0x88, 0, 0xFF]), ["#FF8800", "rgb(255, 136, 0)", "hsl(32, 100%, 50%)"]);
+        assert_eq!(
+            color_forms([0xFF, 0x88, 0, 0x80]),
+            ["#FF880080", "rgba(255, 136, 0, 0.5)", "hsla(32, 100%, 50%, 0.5)"]
+        );
+        assert_eq!(color_forms([18, 52, 86, 0xFF])[2], "hsl(210, 65.4%, 20.4%)");
+        assert_eq!(color_forms([0, 0, 0, 0]), ["#00000000", "rgba(0, 0, 0, 0)", "hsla(0, 0%, 0%, 0)"]);
+        let same = |c: [u8; 4]| color_forms(c).iter().for_each(|s| assert_eq!(color(s), Some(c), "{s}"));
+        (0..=255).for_each(|a| same([18, 200, 86, a]));
+        // Steps that meet all the last digits, and both ends.
+        let side = || (0..=255u8).step_by(15);
+        side().for_each(|r| side().for_each(|g| side().for_each(|b| same([r, g, b, 0xFF]))));
+        (0..=255)
+            .for_each(|n| [[n, 254, 1, 255], [3, n, 7, 255], [250, 249, n, 255], [n; 4]].into_iter().for_each(same));
     }
 
     #[test]

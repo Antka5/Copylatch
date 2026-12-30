@@ -362,6 +362,7 @@ pub(super) fn menus(mtm: MainThreadMarker) {
     let item = |title: &str, action: &str, key: &str| (title.to_string(), action.to_string(), key.to_string());
     let expected = [
         item(tr().new_text, "newText:", "n"),
+        item(tr().collect, "collect:", ""),
         item("", "", ""),
         item(tr().about_copylatch, "openAbout:", ""),
         item(tr().look_for_updates, "checkUpdates:", ""),
@@ -371,13 +372,13 @@ pub(super) fn menus(mtm: MainThreadMarker) {
     ];
     check!("the menu of the gear has the usual items of an app", items(&gear) == expected);
     let command = |index| gear.itemAtIndex(index).map(|i| i.keyEquivalentModifierMask());
-    let given = [0, 4].iter().all(|i| command(*i) == Some(NSEventModifierFlags::Command));
+    let given = [0, 5].iter().all(|i| command(*i) == Some(NSEventModifierFlags::Command));
     check!("with ⌘N next to a new text and ⌘, to the settings", given);
     let mut same = expected.to_vec();
     same[0].2.clear();
-    same[4].2.clear();
-    check!("the menu of the icon ends with the same ones", items(&icon).ends_with(&same[2..]));
-    check!("and begins with a new text too", items(&icon)[0] == same[0]);
+    same[5].2.clear();
+    check!("the menu of the icon ends with the same ones", items(&icon).ends_with(&same[3..]));
+    check!("and begins with a new text too", items(&icon)[..2] == same[..2]);
     let shortcuts = |menu: &NSMenu| -> Vec<_> { keys_in(menu).into_iter().filter(|i| !i.1.is_empty()).collect() };
     let opens = |keys: &str| vec![(tr().open_history.to_string(), keys.to_string())];
     check!("and says how else to open the panel, but no keys that only work there", shortcuts(&icon) == opens("⇧⌘c"));
@@ -420,11 +421,11 @@ pub(super) fn menus(mtm: MainThreadMarker) {
         }
         spin(mtm, 0.1);
     };
-    choose(2);
+    choose(3);
     let about = page();
     check!("About opens its page", about.as_ref().is_some_and(|p| p.0 == tr().about) && !is_open());
     close();
-    choose(4);
+    choose(5);
     let first = page();
     check!("Settings opens the first page", first.as_ref().is_some_and(|p| p.0 == tr().general) && !is_open());
     app().open_about();
@@ -438,7 +439,7 @@ pub(super) fn menus(mtm: MainThreadMarker) {
     // Still the feed that does not exist, from the tests of the updates.
     let told = &app().updates().told;
     told.take();
-    choose(3);
+    choose(4);
     check!("Check for Updates closes the panel", !is_open());
     let answered = (0..100).any(|_| {
         spin(mtm, 0.05);
@@ -607,7 +608,7 @@ pub(super) fn settings_pages(mtm: MainThreadMarker, board: &NSPasteboard) {
     let page = || prefs.window().contentView().expect("contents");
 
     let groups: [(&str, &[f64]); 5] = [
-        (tr().general, &[0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
+        (tr().general, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().appearance, &[0.0, 0.0, 12.0, 0.0]),
         (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().privacy, &[0.0, 0.0, 0.0, 12.0]),

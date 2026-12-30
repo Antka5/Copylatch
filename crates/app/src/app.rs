@@ -1,6 +1,7 @@
 //! Owns the history and connects pasteboard, menu bar icon, panel and settings.
 
 use crate::alone;
+use crate::collecting::Collecting;
 use crate::editor::{self, Editor};
 use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
@@ -22,6 +23,7 @@ use crate::views::MenuIcon;
 use crate::{views, voice};
 use copylatch_core::classify::is_image;
 use copylatch_core::secrets::{self, Secret};
+use copylatch_core::settings::Shortcut;
 use copylatch_core::store::Thumbnail;
 use copylatch_core::{
     Arrangement, Capture, Clip, Hotkey, Keep, Kind, Look, Recovered, Representation, Retention, Settings, Store, Sum,
@@ -182,7 +184,14 @@ pub struct Ivars {
     status: RefCell<Option<Retained<NSStatusItem>>>,
     /// The icon is showing that something was copied.
     copied: Cell<bool>,
-    hotkey: RefCell<Option<RegisteredHotkey>>,
+    collecting: RefCell<Option<Collecting>>,
+    /// Only during the explicit transition between collecting and one by one.
+    starting: Cell<Option<isize>>,
+    hotkeys: RefCell<[Option<RegisteredHotkey>; 2]>,
+    recording: Cell<Option<Shortcut>>,
+    collect_refused: Cell<bool>,
+    #[cfg(feature = "self-test")]
+    refuse_key: Cell<Option<Hotkey>>,
     panel: RefCell<Option<Retained<Panel>>>,
     /// How many times the panel of the first launch has looked for the icon, while it waits.
     welcoming: Cell<Option<u32>>,
@@ -301,13 +310,16 @@ define_class!(
     impl App {
         #[unsafe(method(tick:))]
         fn tick(&self, _: &NSTimer) {
+            if self.ivars().collecting.borrow().as_ref().is_some_and(|c| c.expired(system::steady())) {
+                self.end_collection();
+            }
             self.resume_if_due();
             self.recover_if_damaged();
             let front = self.ivars().front.borrow().clone();
             self.check_pasteboard(front);
             // The oldest clips may be waiting to be pasted one by one. Those just deleted
             // may come back, and until then they should not take the room of others.
-            let waiting = self.ivars().queue.left() > 0 || self.can_undo();
+            let waiting = self.waiting_to_paste() || self.can_undo();
             if purge_due(system::now() - self.ivars().purged.get()) && !waiting {
                 self.purge();
             }
@@ -428,6 +440,15 @@ define_class!(
             }
         }
 
+        #[unsafe(method(collect:))]
+        fn begin_collection(&self, _: Option<&AnyObject>) { self.collect() }
+
+        #[unsafe(method(stopCollecting:))]
+        fn cancel_collection(&self, _: Option<&AnyObject>) { self.stop_collecting() }
+
+        #[unsafe(method(pasteInOrder:))]
+        fn paste_in_order(&self, _: Option<&AnyObject>) { self.start_collected(false) }
+
         #[unsafe(method(stopPasting:))]
         fn stop_pasting(&self, _: Option<&AnyObject>) { self.ivars().queue.stop() }
 
@@ -437,6 +458,7 @@ define_class!(
         #[unsafe(method(leaving:))]
         fn leaving(&self, _: &NSNotification) {
             let v = self.ivars();
+            v.collecting.take();
             let clear = v.settings.borrow().clear_on_quit && !v.quits_to_restart.get() && !v.uninstalling.get();
             if clear {
                 let _ = self.begin_clearing(false);
@@ -528,8 +550,15 @@ define_class!(
     }
 );
 
-extern "C" fn hotkey_pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
-    app().press_shortcut();
+pub(crate) extern "C" fn hotkey_pressed(_: *mut c_void, event: *mut c_void, _: *mut c_void) -> i32 {
+    // SAFETY: Carbon lends us the event for this callback.
+    let Some(id) = (unsafe { system::hotkey_id(event) }) else { return -9874 };
+    let active = app().active_shortcuts();
+    match id {
+        1 if active[0].is_some() => app().press_shortcut(),
+        2 if active[1].is_some() => app().press_collect(),
+        _ => return -9874,
+    }
     0
 }
 
@@ -729,7 +758,13 @@ impl App {
             front: RefCell::default(),
             status: RefCell::default(),
             copied: Cell::new(false),
-            hotkey: RefCell::default(),
+            collecting: RefCell::default(),
+            starting: Cell::default(),
+            hotkeys: RefCell::default(),
+            recording: Cell::default(),
+            collect_refused: Cell::default(),
+            #[cfg(feature = "self-test")]
+            refuse_key: Cell::default(),
             panel: RefCell::default(),
             welcoming: Cell::default(),
             closing: RefCell::default(),
@@ -812,7 +847,7 @@ impl App {
 
         alone::answer_the_others(self, &self.ivars().dir);
         system::on_hotkey(hotkey_pressed);
-        self.set_hotkey_enabled(true);
+        self.restore_shortcuts();
 
         // Left there by a crash, or by an older version. Without notifications there is
         // nothing to look for, and their framework is not loaded.
@@ -982,10 +1017,10 @@ impl App {
     }
 
     /// The panel opens with the last copy on top, unless its app is slow.
-    fn wait_for_last_copy(&self) {
+    fn wait_for_copies(&self, longest: Duration, pending: impl Fn(&Reading) -> bool) {
         let v = self.ivars();
-        let until = Instant::now() + LAST_COPY;
-        while v.readings.borrow().iter().any(|r| r.count == v.seen.get() && r.wanted) {
+        let until = Instant::now() + longest;
+        while v.readings.borrow().iter().any(&pending) {
             match v.answers.1.recv_timeout(until.saturating_duration_since(Instant::now())) {
                 Ok((count, answer)) => self.take_answer(count, answer),
                 Err(_) => return,
@@ -1021,7 +1056,12 @@ impl App {
                         .is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item)));
                 if reading.wanted && !private && !new_page {
                     let Copy { capture, kind, thumb, .. } = &mut *copy;
-                    self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false);
+                    if let Some(id) = self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false)
+                        && v.collecting.borrow().is_some()
+                        && !self.any_hidden(&[id])
+                    {
+                        self.join(id, count);
+                    }
                 }
                 copy.free();
                 if reading.wanted && !private && new_page {
@@ -1060,7 +1100,7 @@ impl App {
         taken: Taken,
         count: isize,
         pasted: bool,
-    ) {
+    ) -> Option<i64> {
         #[cfg(feature = "self-test")]
         crate::selftest::storing();
         let Taken { at, steady, hides } = taken;
@@ -1072,7 +1112,7 @@ impl App {
         }
         // The user may have said so while it was being read.
         if secret.is_some() && capture.app_id.as_ref().is_some_and(|id| self.ignores(id)) {
-            return;
+            return None;
         }
         let newer =
             self.ivars().latest.borrow().iter().filter(|(n, _)| *n > count).map(|(_, id)| *id).collect::<Vec<_>>();
@@ -1082,7 +1122,7 @@ impl App {
         };
         let stored = check("cannot store a clip", stored);
         self.set_trouble(Trouble::Copy, stored.is_none());
-        let Some(stored) = stored else { return };
+        let stored = stored?;
         self.is_latest(stored.id, count);
         if self.ivars().troubles.has(Trouble::Settings) {
             // The disk takes things again.
@@ -1101,6 +1141,7 @@ impl App {
         if kind == Kind::Image {
             self.ivars().reader.copied(stored.id);
         }
+        Some(stored.id)
     }
 
     /// Takes away the hidden clips whose time is up. Those deleted with the open panel go
@@ -1327,6 +1368,9 @@ impl App {
 
     /// macOS did not take a clip, so there is nothing to paste.
     fn refused(&self) {
+        if self.ivars().starting.get().is_some_and(|count| self.board().changeCount() != count) {
+            return;
+        }
         // A text being changed says it in its own window.
         self.with_panel(|p| {
             p.show_passing(tr().copy_refused);
@@ -1512,7 +1556,7 @@ impl App {
         self.look_at_permission();
         let front = self.ivars().front.borrow().clone();
         self.check_pasteboard(front);
-        self.wait_for_last_copy();
+        self.wait_for_copies(LAST_COPY, |r| r.count == self.ivars().seen.get() && r.wanted);
         let panel = Panel::new(self.mtm(), self.icon_frame(), from_icon);
         *self.ivars().panel.borrow_mut() = Some(panel.clone());
         panel.show();
@@ -1956,6 +2000,9 @@ impl App {
     fn write(&self, reps: &[Representation], give: Give, secret: bool) -> bool {
         let v = self.ivars();
         let written = pasteboard::write(&v.board, reps, give, secret);
+        if v.starting.get().is_some() {
+            return false;
+        }
         // Our own copy is not a new one.
         v.seen.set(v.board.changeCount());
         v.queue.end();
@@ -2090,6 +2137,7 @@ impl App {
             return self.erase();
         }
         self.ivars().undo.borrow_mut().push(Undo::Deleted(ids.to_vec()));
+        self.collection_changed();
         self.with_panel(|p| p.change(Change::Done));
         self.show_undo();
         voice::say(|| {
@@ -2157,6 +2205,10 @@ impl App {
             return Some(more || v.purging.get());
         }
         v.queue.forget(&ids);
+        if let Some(c) = v.collecting.borrow_mut().as_mut() {
+            c.forget(&ids);
+        }
+        self.collection_changed();
         // Also if the disk does not let us erase the rest.
         check("cannot forget the hidden clips", v.store.borrow().let_go(&ids));
         let gone = check("cannot delete a clip", v.store.borrow().erase_some(&ids))?;
@@ -2169,7 +2221,7 @@ impl App {
     fn purge_step(&self) -> Option<bool> {
         let v = self.ivars();
         // The oldest clips may be waiting to be pasted, or room may be made by an undo.
-        if !v.purging.get() || v.queue.left() > 0 || self.can_undo() {
+        if !v.purging.get() || self.waiting_to_paste() || self.can_undo() {
             return Some(false);
         }
         let limits = Retention::from(&*v.settings.borrow());
@@ -2245,6 +2297,7 @@ impl App {
                 voice::say(|| format!("{}, {name}", tr().did_restore));
             }
         }
+        self.collection_changed();
         self.show_undo();
     }
 
@@ -2264,6 +2317,7 @@ impl App {
         // The notice is about the last thing done, and how many clips it was.
         let last = undo.last().map(Undo::said);
         drop(undo);
+        self.collection_changed();
         self.with_panel(|p| p.correct_notice(last));
         if self.ivars().to_erase.borrow().is_empty() {
             self.set_trouble(Trouble::Erasing, false);
@@ -2283,6 +2337,16 @@ impl App {
 
     /// Empties the history, keeping what is pinned.
     pub fn clear(&self) {
+        let v = self.ivars();
+        let count = v.board.changeCount();
+        self.check_pasteboard(v.front.borrow().clone());
+        // Also fence an empty board that its owner can fill at the same count.
+        v.seen.set(count);
+        v.next.take();
+        if let Some(c) = v.collecting.borrow_mut().as_mut() {
+            c.clear(count);
+        }
+        self.collection_changed();
         let begun = self.begin_clearing(true);
         self.erase();
         if let Err(why) = begun {
@@ -2558,6 +2622,7 @@ impl App {
             v.queue.end();
             return false;
         }
+        self.end_collection();
         self.hold_longer(&v.queue.waiting());
         // The others come later.
         self.finish_choice(&ids[..1], paste);
@@ -2639,6 +2704,143 @@ impl App {
         (left > 0).then(|| (tr().still_to_paste)(left as u64))
     }
 
+    // MARK: Collect, then paste in order
+
+    fn waiting_to_paste(&self) -> bool {
+        self.queue().left() > 0 || self.ivars().collecting.borrow().as_ref().is_some_and(Collecting::waiting)
+    }
+
+    pub fn collect(&self) {
+        let v = self.ivars();
+        if v.collecting.borrow().is_some() {
+            return;
+        }
+        if self.paused() || self.is_pasting() || v.queue.left() > 0 {
+            return self.beep();
+        }
+        self.close_panel();
+        // One by one can still owe the very last clip. Finish it now, so
+        // deleting it or quitting later cannot write while we collect.
+        v.starting.set(Some(v.board.changeCount()));
+        v.queue.stop();
+        v.starting.take();
+        v.queue.end();
+        v.collecting.replace(Some(Collecting::new(v.board.changeCount(), system::steady())));
+        self.collection_changed();
+        voice::say(|| (tr().collecting)(0));
+    }
+
+    pub fn join(&self, id: i64, count: isize) {
+        if let Some(c) = self.ivars().collecting.borrow_mut().as_mut() {
+            c.join(count, id, system::steady());
+        }
+        self.collection_changed();
+    }
+
+    fn collected(&self) -> Option<u64> {
+        self.ivars().collecting.borrow().as_ref().map(|c| c.ids(&self.deleted()).count() as u64)
+    }
+
+    pub fn collecting_text(&self) -> Option<String> {
+        self.collected().map(tr().collecting)
+    }
+
+    pub fn menu_number(&self) -> String {
+        let queue = self.queue();
+        self.collected().map_or_else(|| views::menu_number(queue.left(), queue.begun()), |n| format!("+{n}"))
+    }
+
+    fn collection_changed(&self) {
+        if self.ivars().collecting.borrow().is_some() {
+            self.draw_icon();
+            self.with_panel(Panel::update_footer);
+        }
+    }
+
+    fn end_collection(&self) -> bool {
+        if self.ivars().collecting.take().is_none() {
+            return false;
+        }
+        self.draw_icon();
+        self.with_panel(Panel::update_footer);
+        true
+    }
+
+    pub fn stop_collecting(&self) {
+        if self.end_collection() {
+            voice::say(|| tr().did_stop_collecting.into())
+        }
+    }
+
+    fn press_collect(&self) {
+        if let Some(left) = self.still_to_paste() {
+            self.beep();
+            voice::say(|| left);
+        } else if self.ivars().collecting.borrow().is_some() {
+            self.start_collected(true);
+        } else {
+            self.collect()
+        }
+    }
+
+    fn not_ready(&self) {
+        self.beep();
+        self.with_panel(|p| p.show_passing(tr().not_ready));
+        voice::say(|| tr().not_ready.into());
+    }
+
+    /// Check once more after loading and preparing the first clip. A copy
+    /// that arrived during that work belongs to the next look.
+    pub fn may_write(&self) -> bool {
+        let expected = &self.ivars().starting;
+        let Some(count) = expected.get() else { return true };
+        #[cfg(feature = "self-test")]
+        if let Some(happens) = crate::selftest::WRITING.take() {
+            happens()
+        }
+        if self.board().changeCount() != count {
+            return false;
+        }
+        expected.take();
+        true
+    }
+
+    fn start_collected(&self, shortcut: bool) {
+        let v = self.ivars();
+        let Some(from) = v.collecting.borrow().as_ref().map(|c| c.from) else { return self.beep() };
+        if self.is_pasting() {
+            return self.beep();
+        }
+        let count = v.board.changeCount();
+        self.check_pasteboard(v.front.borrow().clone());
+        let pending = |r: &Reading| r.count > from && r.wanted && !r.asks && r.since.elapsed() < late_after();
+        self.wait_for_copies(Duration::from_millis(500), pending);
+        if v.readings.borrow().iter().any(pending)
+            || v.next.borrow().as_ref().is_some_and(|(n, ..)| *n > from)
+            || v.board.changeCount() != count
+        {
+            return self.not_ready();
+        }
+        let Some(ids) = v.collecting.borrow().as_ref().map(|c| c.ids(&self.deleted()).collect::<Vec<_>>()) else {
+            return;
+        };
+        if ids.is_empty() {
+            return if shortcut { self.stop_collecting() } else { self.beep() };
+        }
+        v.starting.set(Some(count));
+        let started = self.use_in_turn(&ids, false, false);
+        if v.starting.take().is_some() && v.board.changeCount() != count {
+            return self.not_ready();
+        }
+        if !started {
+            return self.beep();
+        }
+        self.end_collection();
+        if ids.len() > 1 {
+            voice::say(|| (tr().still_to_paste)(ids.len() as u64));
+        }
+    }
+
     // MARK: Settings
 
     pub fn settings(&self) -> Settings {
@@ -2672,8 +2874,8 @@ impl App {
     pub fn apply(&self, s: Settings) {
         let old = self.ivars().settings.replace(s.clone());
         self.save_settings();
-        if old.hotkey != s.hotkey {
-            self.set_hotkey_enabled(true);
+        if old.hotkey != s.hotkey || old.collect_hotkey != s.collect_hotkey {
+            self.register_shortcuts();
         }
         if old.look.theme != s.look.theme {
             self.dress();
@@ -2725,16 +2927,75 @@ impl App {
         self.ivars().shortcut_refused.get()
     }
 
-    /// Off while recording a new shortcut, or pressing it would open the panel.
-    pub fn set_hotkey_enabled(&self, on: bool) -> bool {
-        let mut slot = self.ivars().hotkey.borrow_mut();
-        // The old one must go first, or registering the same keys fails.
-        *slot = None;
-        if on && self.ivars().live {
-            *slot = RegisteredHotkey::new(self.ivars().settings.borrow().hotkey);
-            self.ivars().shortcut_refused.set(slot.is_none());
+    pub fn collect_refused(&self) -> bool {
+        self.ivars().collect_refused.get()
+    }
+
+    pub fn active_shortcuts(&self) -> [Option<Hotkey>; 2] {
+        self.ivars().hotkeys.borrow().each_ref().map(|r| r.as_ref().map(|r| r.key))
+    }
+
+    fn register(&self, which: Shortcut, key: Hotkey) -> bool {
+        let v = self.ivars();
+        let slot = which as usize;
+        let registered = if v.live {
+            RegisteredHotkey::new(key, slot as u32 + 1)
+        } else {
+            #[cfg(feature = "self-test")]
+            if v.refuse_key.get() == Some(key) || self.active_shortcuts().contains(&Some(key)) {
+                return false;
+            }
+            Some(RegisteredHotkey::simulated(key))
+        };
+        let success = registered.is_some();
+        v.hotkeys.borrow_mut()[slot] = registered;
+        success
+    }
+
+    fn register_shortcuts(&self) {
+        let v = self.ivars();
+        if v.recording.get().is_some() {
+            return;
         }
-        slot.is_some()
+        let settings = v.settings.borrow();
+        let wanted = [Some(settings.hotkey), settings.collect_hotkey];
+        for (slot, key) in v.hotkeys.borrow_mut().iter_mut().zip(wanted) {
+            if slot.as_ref().map(|r| r.key) != key {
+                *slot = None
+            }
+        }
+        for (which, refused) in [(Shortcut::Panel, &v.shortcut_refused), (Shortcut::Collect, &v.collect_refused)] {
+            let slot = which as usize;
+            refused.set(
+                wanted[slot].is_some_and(|key| self.active_shortcuts()[slot].is_none() && !self.register(which, key)),
+            );
+        }
+    }
+
+    pub fn record_shortcut(&self, which: Shortcut) {
+        self.ivars().recording.set(Some(which));
+        self.ivars().hotkeys.take();
+    }
+
+    pub fn stop_recording(&self, which: Shortcut) {
+        if self.ivars().recording.get() == Some(which) {
+            self.restore_shortcuts()
+        }
+    }
+
+    fn restore_shortcuts(&self) {
+        self.ivars().recording.set(None);
+        self.register_shortcuts();
+    }
+
+    /// Keep successful registrations across settlement, including a swap.
+    pub fn apply_shortcuts(&self, mut settings: Settings) -> bool {
+        self.ivars().recording.set(None);
+        self.ivars().hotkeys.take();
+        let refused = settings.settle(&self.settings(), |which, key| self.register(which, key));
+        self.apply(settings);
+        self.register_shortcuts();
+        refused
     }
 
     pub fn open_settings(&self) {
@@ -2780,7 +3041,7 @@ impl App {
         *self.ivars().prefs.borrow_mut() = Some(new);
         // It is still handling the click, so it is freed later.
         *self.ivars().closing_prefs.borrow_mut() = Some(old);
-        self.set_hotkey_enabled(true);
+        self.restore_shortcuts();
         // SAFETY: the selector exists and takes one object argument.
         unsafe { self.performSelector_withObject_afterDelay(sel!(reap:), None, 0.5) };
     }
@@ -2801,7 +3062,7 @@ impl App {
         // Called while the window is still closing, so it is freed later.
         let prefs = self.ivars().prefs.borrow_mut().take();
         *self.ivars().closing_prefs.borrow_mut() = prefs;
-        self.set_hotkey_enabled(true);
+        self.restore_shortcuts();
         // SAFETY: the selector exists and takes one object argument.
         unsafe { self.performSelector_withObject_afterDelay(sel!(reap:), None, 0.5) };
     }
@@ -2879,6 +3140,7 @@ impl App {
     /// Closes the history and deletes what is not to be kept, just before quitting
     /// for good. From here on nothing is written to the disk.
     pub fn erase_data(&self, keep: Keep) -> Result<(), String> {
+        self.ivars().collecting.take();
         // Closing is when the panel saves where it was just moved.
         self.close_panel();
         self.ivars().imports.stop();
@@ -2938,16 +3200,16 @@ impl App {
     /// Also what VoiceOver reads on the icon.
     pub fn tip(&self) -> String {
         let troubles = self.ivars().troubles.all().map(Trouble::text);
-        let rest = [self.still_to_paste(), self.paused_text()].into_iter().flatten();
+        let rest = [self.still_to_paste(), self.paused_text().or_else(|| self.collecting_text())].into_iter().flatten();
         ["Copylatch".to_string()].into_iter().chain(troubles).chain(rest).collect::<Vec<_>>().join("\n")
     }
 
     fn draw_icon(&self) {
         if let Some(b) = self.ivars().status.borrow().as_ref().and_then(|s| s.button(self.mtm())) {
             b.setImage(Some(&views::menu_icon(self.icon())));
-            let left = self.ivars().queue.left();
-            b.setTitle(&NSString::from_str(&views::menu_number(left, self.ivars().queue.begun())));
-            b.setImagePosition(if left > 0 {
+            let number = self.menu_number();
+            b.setTitle(&NSString::from_str(&number));
+            b.setImagePosition(if !number.is_empty() {
                 NSCellImagePosition::ImageLeading
             } else {
                 NSCellImagePosition::ImageOnly
@@ -3010,7 +3272,19 @@ impl App {
     }
 
     fn add_new_text(&self, menu: &NSMenu) -> Retained<NSMenuItem> {
-        self.add_item(menu, tr().new_text, "doc.badge.plus", sel!(newText:))
+        let item = self.add_item(menu, tr().new_text, "doc.badge.plus", sel!(newText:));
+        if self.ivars().collecting.borrow().is_none() && self.queue().left() == 0 && !self.paused() {
+            self.collect_key(&self.add_item(menu, tr().collect, "square.stack", sel!(collect:)));
+        }
+        item
+    }
+
+    fn collect_key(&self, item: &NSMenuItem) {
+        if let Some(key) = self.ivars().settings.borrow().collect_hotkey
+            && !self.collect_refused()
+        {
+            views::set_keys(item, &system::describe(key));
+        }
     }
 
     /// While clips are pasted one by one, how to stop. In both menus: one is next to the
@@ -3018,6 +3292,15 @@ impl App {
     fn add_way_out(&self, menu: &NSMenu) {
         if self.ivars().queue.left() > 0 {
             self.add_item(menu, tr().stop_one_by_one, "stop.circle", sel!(stopPasting:));
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        } else if let Some(n) = self.collected() {
+            if n > 0 {
+                self.collect_key(&self.add_item(menu, &(tr().paste_in_order)(n), "list.number", sel!(pasteInOrder:)));
+            }
+            let stop = self.add_item(menu, tr().stop_collecting, "stop.circle", sel!(stopCollecting:));
+            if n == 0 {
+                self.collect_key(&stop)
+            }
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
     }
@@ -3149,6 +3432,16 @@ impl App {
     pub fn set_may_paste(&self, may: bool) {
         self.ivars().may_paste.set(may);
         self.ivars().asked.set(false);
+    }
+
+    #[cfg(feature = "self-test")]
+    pub fn refuse_key(&self, key: Option<Hotkey>) {
+        self.ivars().refuse_key.set(key)
+    }
+
+    #[cfg(feature = "self-test")]
+    pub fn set_collect_refused(&self, refused: bool) {
+        self.ivars().collect_refused.set(refused)
     }
 
     #[cfg(feature = "self-test")]

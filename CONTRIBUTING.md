@@ -66,6 +66,7 @@ Each test has a folder of its own in the temporary one, `copylatch-self-test-` w
 
 - `--visible`, before the screenshot folder, shows the windows. CI uses it, because only then can the tests tell who has the keyboard. Take screenshots for the README this way too: hidden windows have slightly different colors.
 - `--only editing,naming`, before the folder, runs those steps alone. `--steps` prints their names, one per line, and runs nothing. A script that shares them out should start from there: with a list of its own, it would leave out the next one that is added. Several of these can run at the same time. `--from commands` and `--until commands` run the steps from that one on, and those before it: CI does each half on its own Mac.
+- `--only collecting` checks the two commands on the private pasteboard. Shortcut tests simulate registration and call the handler with private Carbon events. They must never ask macOS to reserve a key.
 - `--memory --large` only measures large copies from another app.
 - `--memory --import` only measures an import from Maccy.
 - `--memory --sharp` only measures searches and previews of long texts on a sharp screen, at three widths, and looks for drawings large enough to bring in the GPU. The main screen has to be sharp, on and not locked. CI makes one up with `scripts/retina-screen.m`.

@@ -140,11 +140,7 @@ pub fn question(
 pub fn apply(pairs: &Pairs) -> Result<(), (&'static str, String)> {
     let old = app().settings();
     let Some(new) = old.updated(pairs) else { return Err((tr().not_settings, String::new())) };
-    app().apply(new.clone());
-    let taken = app().live() && new.hotkey != old.hotkey && !app().set_hotkey_enabled(true);
-    if taken {
-        app().apply(Settings { hotkey: old.hotkey, ..new.clone() });
-    }
+    let taken = app().apply_shortcuts(new.clone());
     if new.notify && !old.notify {
         app().ask_to_notify();
     }

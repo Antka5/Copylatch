@@ -41,6 +41,21 @@ pub const STRINGS: Strings = Strings {
     undo: "取り消す",
     paused: "一時停止中: コピーは保存されません",
     still_to_paste: |n| format!("残り{n}個をペースト"),
+    collect: "順番にペーストする項目を収集",
+    paste_in_order: |n| format!("順番にペースト（{n}）"),
+    stop_collecting: "収集を停止",
+    collecting: |n| {
+        if n == 0 {
+            "収集中です。何かコピーしてください".into()
+        } else {
+            format!("収集済み：{n}件。⌘Vで最後のコピーをペースト")
+        }
+    },
+    not_ready: "最後のコピーの準備ができていません",
+    did_stop_collecting: "収集を停止しました",
+    collect_copies: "コピーを収集",
+    no_shortcut: "なし",
+    collect_note: "ショートカットを押し、いくつかコピーしてからもう一度押します。⌘Vを押すたびに次の項目がペーストされます。⌫でショートカットを削除します。",
     pause: "一時停止",
     resume: "再開",
     for_next_copy: "次のコピーのみ",

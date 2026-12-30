@@ -203,6 +203,9 @@ pub fn write(board: &NSPasteboard, reps: &[Representation], give: Give, secret: 
             item.setData_forType(&NSData::with_bytes(&r.data), &NSString::from_str(&r.uti));
         }
     }
+    if !crate::app::app().may_write() {
+        return false;
+    }
     if secret {
         board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
         items.iter().for_each(|(_, i)| _ = i.setData_forType(&NSData::new(), &NSString::from_str(CONCEALED)));
@@ -248,6 +251,9 @@ pub fn promise(
             (item, promise)
         })
         .unzip();
+    if !crate::app::app().may_write() {
+        return None;
+    }
     // Another device that asked for it would not be pasting.
     board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
     put(board, items.into_iter()).then(|| (board.changeCount(), promises))

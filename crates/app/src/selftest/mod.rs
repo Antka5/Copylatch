@@ -153,6 +153,8 @@ thread_local! {
     static PRESSED: Cell<u32> = const { Cell::new(0) };
     /// It quit with ⌘V still to be pressed.
     static TOO_SOON: Cell<bool> = const { Cell::new(false) };
+    /// What another app does just before the first collected clip is written.
+    pub static WRITING: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// What another app does while a copy is being stored.
     static STORING: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// Where the history of a made-up Maccy is. Without it, this Mac has no Maccy.
@@ -176,6 +178,7 @@ macro_rules! check {
 // After `check!`, or they would not see it.
 mod arrivals;
 mod clips;
+mod collecting;
 mod copies;
 mod editing;
 mod footer;
@@ -547,6 +550,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("deleting", &|| deleting(mtm, &board)),
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
+            ("collecting", &|| collecting::collecting(mtm, &board)),
             ("plain_first", &|| formats::plain_first(mtm, &board)),
             ("commands", &|| commands(mtm, &board)),
             ("answering", &|| answering(mtm, &board, &dir, shots.as_deref())),

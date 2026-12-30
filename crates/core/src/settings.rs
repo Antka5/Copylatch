@@ -17,6 +17,12 @@ pub struct Hotkey {
     pub modifiers: u32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Shortcut {
+    Panel,
+    Collect,
+}
+
 impl Hotkey {
     /// Without a real modifier the shortcut would swallow normal typing.
     pub fn spares_typing(self) -> bool {
@@ -117,6 +123,7 @@ impl Default for Look {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settings {
     pub hotkey: Hotkey,
+    pub collect_hotkey: Option<Hotkey>,
     /// Off by default: it takes a permission that lets an app control the Mac.
     pub paste_directly: bool,
     /// Remove formatting from text clips when choosing them without Shift.
@@ -163,6 +170,7 @@ impl Default for Settings {
         Settings {
             // Shift-Command-C, the same as Maccy.
             hotkey: Hotkey { key_code: 8, modifiers: modifier::COMMAND | modifier::SHIFT },
+            collect_hotkey: None,
             paste_directly: false,
             plain_text: false,
             position: PanelPosition::Cursor,
@@ -239,11 +247,33 @@ impl Settings {
         known.then_some(now)
     }
 
+    /// Try both changes together, including a swap. The caller keeps each
+    /// successful registration. A fallback must never steal the other key.
+    pub fn settle(&mut self, old: &Self, mut free: impl FnMut(Shortcut, Hotkey) -> bool) -> bool {
+        let mut refused = false;
+        if self.hotkey != old.hotkey && !free(Shortcut::Panel, self.hotkey) {
+            self.hotkey = old.hotkey;
+            refused = true;
+        }
+        if let Some(key) = self.collect_hotkey
+            && (key == self.hotkey || (self.collect_hotkey != old.collect_hotkey && !free(Shortcut::Collect, key)))
+        {
+            self.collect_hotkey = old.collect_hotkey;
+            refused = true;
+        }
+        if self.collect_hotkey == Some(self.hotkey) {
+            self.hotkey = old.hotkey;
+            self.collect_hotkey = old.collect_hotkey;
+        }
+        refused
+    }
+
     /// Whether the settings window could have made this choice. A limit that is not
     /// in its menus would delete clips while the window shows another one.
     fn offers(&self, key: &str) -> bool {
         match key {
             "hotkey" => self.hotkey.exists() && self.hotkey.spares_typing(),
+            "collect_hotkey" => self.collect_hotkey.is_none_or(|k| k.exists() && k.spares_typing()),
             "text_days" => Settings::DAYS.contains(&self.text_days),
             "image_days" => Settings::DAYS.contains(&self.image_days),
             "file_days" => Settings::DAYS.contains(&self.file_days),
@@ -261,6 +291,10 @@ impl Settings {
         let b = |v: bool| if v { "1" } else { "0" }.to_string();
         let maybe = |v: Option<u32>| v.map(|n| n.to_string()).unwrap_or_default();
         vec![
+            (
+                "collect_hotkey",
+                self.collect_hotkey.map(|k| format!("{},{}", k.key_code, k.modifiers)).unwrap_or_default(),
+            ),
             ("hotkey", format!("{},{}", self.hotkey.key_code, self.hotkey.modifiers)),
             ("paste_directly", b(self.paste_directly)),
             ("plain_text", b(self.plain_text)),
@@ -312,6 +346,9 @@ impl Settings {
             Some((a.parse().ok()?, b.parse().ok()?))
         };
         Settings {
+            collect_hotkey: pair("collect_hotkey")
+                .map(|(key_code, modifiers)| Hotkey { key_code, modifiers })
+                .filter(|k| k.exists() && k.spares_typing()),
             hotkey: pair("hotkey").map_or(d.hotkey, |(key_code, modifiers)| Hotkey { key_code, modifiers }),
             paste_directly: flag("paste_directly", d.paste_directly),
             plain_text: flag("plain_text", d.plain_text),
@@ -362,8 +399,35 @@ mod tests {
     }
 
     #[test]
+    fn settling_the_two_shortcuts() {
+        let [p, c, x, y] = [8, 9, 10, 11].map(|key_code| Hotkey { key_code, modifiers: modifier::CONTROL });
+        let old = Settings { hotkey: p, collect_hotkey: Some(c), ..Settings::default() };
+        let settle = |hotkey, collect_hotkey, busy: &[Hotkey]| {
+            let mut keys = Settings { hotkey, collect_hotkey, ..old.clone() };
+            let refused = keys.settle(&old, |_, k| !busy.contains(&k));
+            (keys.hotkey, keys.collect_hotkey, refused)
+        };
+        assert_eq!(settle(c, Some(p), &[]), (c, Some(p), false));
+        assert_eq!(settle(c, Some(c), &[]), (p, Some(c), true));
+        assert_eq!(settle(x, Some(p), &[x]), (p, Some(c), true));
+        assert_eq!(settle(x, Some(y), &[x]), (p, Some(y), true));
+        assert_eq!(settle(x, Some(y), &[y]), (x, Some(c), true));
+        assert_eq!(settle(x, Some(x), &[]), (x, Some(c), true));
+        assert_eq!(settle(c, Some(y), &[y]), (p, Some(c), true));
+        assert_eq!(settle(c, None, &[]), (c, None, false));
+        let imported = |value| old.updated(&file(&[("sound", "1"), ("collect_hotkey", value)])).unwrap().collect_hotkey;
+        for bad in ["?", "0,0", "9,512", "400,256", "8,1"] {
+            assert_eq!(imported(bad), Some(c));
+        }
+        assert_eq!(imported(""), None);
+        assert_eq!(imported("10,4096"), Some(x));
+        assert_eq!(old.updated(&file(&[("sound", "1")])).unwrap().collect_hotkey, Some(c));
+    }
+
+    #[test]
     fn round_trip() {
         let s = Settings {
+            collect_hotkey: Some(Settings::default().hotkey),
             hotkey: Hotkey { key_code: 9, modifiers: modifier::CONTROL },
             position: PanelPosition::Center,
             panel: Arrangement { spot: Some((250_000, 1_000)), width: Some(640), height: None },

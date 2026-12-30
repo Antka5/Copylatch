@@ -43,6 +43,21 @@ pub const STRINGS: Strings = Strings {
     undo: "Widerrufen",
     paused: "Pausiert: Kopien werden nicht gesichert",
     still_to_paste: |n| format!("Noch einzusetzen: {n}"),
+    collect: "Zum Einsetzen der Reihe nach sammeln",
+    paste_in_order: |n| format!("Der Reihe nach einsetzen ({n})"),
+    stop_collecting: "Sammeln beenden",
+    collecting: |n| {
+        if n == 0 {
+            "Sammlung läuft. Kopiere etwas".into()
+        } else {
+            format!("Gesammelt: {n}. ⌘V setzt die letzte Kopie ein")
+        }
+    },
+    not_ready: "Die letzte Kopie ist noch nicht bereit",
+    did_stop_collecting: "Sammeln beendet",
+    collect_copies: "Kopien sammeln",
+    no_shortcut: "Keiner",
+    collect_note: "Drücke den Kurzbefehl, kopiere mehrere Dinge und drücke ihn erneut. Jedes ⌘V setzt das nächste ein. ⌫ entfernt den Kurzbefehl.",
     pause: "Pause",
     resume: "Fortsetzen",
     for_next_copy: "Nur für die nächste Kopie",

@@ -43,6 +43,21 @@ pub const STRINGS: Strings = Strings {
     undo: "Annuler",
     paused: "En pause\u{a0}: les copies ne sont pas gardées",
     still_to_paste: |n| format!("Encore à coller\u{a0}: {n}"),
+    collect: "Collecter pour coller dans l’ordre",
+    paste_in_order: |n| format!("Coller dans l’ordre ({n})"),
+    stop_collecting: "Arrêter la collecte",
+    collecting: |n| {
+        if n == 0 {
+            "Collecte en cours, copiez un élément".into()
+        } else {
+            format!("Copies : {n}. ⌘V colle la dernière copie")
+        }
+    },
+    not_ready: "La dernière copie n’est pas encore prête",
+    did_stop_collecting: "Collecte arrêtée",
+    collect_copies: "Collecter les copies",
+    no_shortcut: "Aucun",
+    collect_note: "Utilisez ce raccourci, copiez plusieurs éléments et réutilisez-le. Chaque ⌘V colle le suivant. ⌫ supprime le raccourci.",
     pause: "Pause",
     resume: "Reprendre",
     for_next_copy: "Pour la prochaine copie seulement",

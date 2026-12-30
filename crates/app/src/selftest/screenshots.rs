@@ -175,7 +175,14 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
     for i in 1..=12 {
         let (uti, kind) = if i == 1 { (uti::PNG, Kind::Image) } else { (uti::TEXT, Kind::Text) };
         let rep = Representation { item: 0, uti: uti.into(), data: format!("{i}").into() };
-        store.insert(&Capture { reps: vec![rep], ..Capture::default() }, kind, None, at).expect("stored");
+        store
+            .insert(
+                &Capture { reps: vec![rep], app_id: Some("com.example.test".into()), ..Capture::default() },
+                kind,
+                None,
+                at,
+            )
+            .expect("stored");
     }
     drop(store);
     app().toggle_pin(&[id]);
@@ -376,7 +383,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             look(&[main], "deleted");
         }
         press(mtm, 6, "z", NSEventModifierFlags::Command);
-        app().never_save_from("com.example.test", "Safari");
+        app().never_save_from("com.example.test", "Microsoft Remote Desktop", true);
         spin(mtm, 0.05);
         if let Some((main, _)) = app().with_panel(|p| p.windows()) {
             look(&[main], "ignored");
@@ -513,6 +520,8 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         let alerts = [
             (question.alert.clone(), "uninstall"),
             (crate::app::clear_question(mtm), "clear"),
+            (crate::app::last_question(mtm, 60, 123), "last"),
+            (crate::prefs::past_question(mtm, 123, "Safari, Microsoft Remote Desktop, Notes"), "past"),
             (settings_file::question(mtm, true, true, true, true), "import"),
             (by_hand(tr().uninstall_by_hand), "uninstall-by-hand"),
             (
@@ -526,6 +535,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         for (alert, name) in [
             (crate::app::cannot_open(mtm, "disk I/O error"), "cannot-open"),
             (crate::app::settings_alert(mtm), "settings-not-saved"),
+            (crate::app::last_question(mtm, 60, 0), "nothing-lately"),
             (crate::app::not_cleared(mtm, "disk I/O error"), "not-cleared"),
             (imported(End::Whole), "maccy"),
             (imported(End::NoRoom), "maccy-no-room"),
@@ -651,7 +661,7 @@ pub(super) fn screenshots(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pat
         press(mtm, 51, "\u{7f}", NSEventModifierFlags::Command);
         bottom("deleted");
         press(mtm, 6, "z", NSEventModifierFlags::Command);
-        app().never_save_from("com.example.test", "Safari");
+        app().never_save_from("com.example.test", "Safari", false);
         bottom("ignored");
         press(mtm, 6, "z", NSEventModifierFlags::Command);
         app().with_panel(|p| p.click(3, NSEventModifierFlags::Command));

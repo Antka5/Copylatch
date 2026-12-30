@@ -555,10 +555,10 @@ fn passing() -> f64 {
 }
 
 /// Something that has just happened, said in the footer in place of the keys.
-struct Notice {
-    text: String,
-    /// The title of its button and what that does.
-    button: (&'static str, Sel),
+pub struct Notice {
+    pub text: String,
+    /// A long app name must not push the number of deleted clips out of sight.
+    pub short: Option<String>,
 }
 
 /// Something that can be dragged into another app.
@@ -1019,15 +1019,10 @@ define_class!(
         fn share_clip(&self, by: Option<&AnyObject>) { self.act(by, |id| app().share(id)) }
 
         #[unsafe(method(ignoreApp:))]
-        fn ignore_app(&self, by: Option<&AnyObject>) {
-            self.act(by, |id| {
-                let clip = app().store().clip(id).ok().flatten();
-                if let Some((bundle, name)) = clip.and_then(|c| c.app_id.zip(c.app_name)) {
-                    self.settle_text();
-                    app().never_save_from(&bundle, &name);
-                }
-            });
-        }
+        fn ignore_app(&self, by: Option<&AnyObject>) { self.exclude(by, false); }
+
+        #[unsafe(method(ignoreAndDelete:))]
+        fn ignore_and_delete(&self, by: Option<&AnyObject>) { self.exclude(by, true); }
 
         #[unsafe(method(endPassing:))]
         fn end_passing_action(&self, _: Option<&AnyObject>) { self.end_passing() }
@@ -1506,7 +1501,8 @@ impl Panel {
                 // Margins included, which `intrinsicContentSize` leaves out.
                 v.hint.cell().map_or(0.0, |c| c.cellSize().width) + BUTTONS
             });
-            let undo = notices.iter().map(|n| self.show_notice(n, (tr().undo, sel!(undoLast:)))).fold(0.0, f64::max);
+            let undo =
+                notices.iter().map(|n| self.show_notice(Notice { text: n.clone(), short: None })).fold(0.0, f64::max);
             self.end_notice();
             let least = footer.chain([undo + BUTTONS]).fold(wide + 2.0 * MARGIN, f64::max).ceil();
             MEASURED.set(Some(Measured { texts, filters, least }));
@@ -2341,10 +2337,10 @@ impl Panel {
     }
 
     /// Says something in the footer until the user does something else or the panel closes.
-    /// `button` is a title and an action of this class. Gives the width it would like.
-    pub fn show_notice(&self, text: &str, button: (&'static str, Sel)) -> f64 {
+    /// Gives the width it would like, including the Undo button.
+    pub fn show_notice(&self, notice: Notice) -> f64 {
         self.ivars().brief.take();
-        self.ivars().notice.replace(Some(Notice { text: text.into(), button }));
+        self.ivars().notice.replace(Some(notice));
         self.update_footer()
     }
 
@@ -2371,9 +2367,11 @@ impl Panel {
 
     /// What can be undone is not the same any more, or there is nothing left. If the notice
     /// is still there it says so. What was not done has nothing to do with it.
-    pub fn correct_notice(&self, text: Option<String>) {
-        let Some(notice) = self.ivars().notice.take() else { return };
-        self.ivars().notice.replace(text.map(|text| Notice { text, ..notice }));
+    pub fn correct_notice(&self, notice: Option<Notice>) {
+        if self.ivars().notice.borrow().is_none() {
+            return;
+        }
+        self.ivars().notice.replace(notice);
         self.update_footer();
     }
 
@@ -2401,23 +2399,41 @@ impl Panel {
         let v = self.ivars();
         let room = v.window.frame().size.width - BUTTONS;
         let notice = v.notice.borrow();
-        let button = notice.as_ref().filter(|_| v.brief.borrow().is_none()).map(|n| n.button);
+        let notice = notice.as_ref().filter(|_| v.brief.borrow().is_none());
         if let Some(b) = v.notice_button.get() {
-            b.setHidden(button.is_none());
+            b.setHidden(notice.is_none());
         }
-        let text = v.hint.cell().map_or(0.0, |c| c.cellSize().width).ceil();
-        let (width, all) = match button {
+        if v.hint.toolTip().is_some() {
+            v.hint.setToolTip(None);
+            // After a resize the whole notice might fit again.
+            if let Some(n) = notice {
+                v.hint.setStringValue(&NSString::from_str(&n.text));
+            }
+        }
+        let measure = || v.hint.cell().map_or(0.0, |c| c.cellSize().width).ceil();
+        let text = measure();
+        let (width, all) = match notice {
             None => (room, text),
-            Some((title, action)) => {
+            Some(n) => {
+                let title = tr().undo;
                 let b = self.undo_button();
                 b.setTitle(&NSString::from_str(&format!("{title}  ⌘Z")));
                 // The keys are said after the notice.
                 b.setAccessibilityLabel(Some(&NSString::from_str(title)));
-                // SAFETY: callers pass an action of this class.
-                unsafe { b.setAction(Some(action)) };
+                // SAFETY: this panel handles undoLast:.
+                unsafe { b.setAction(Some(sel!(undoLast:))) };
                 b.sizeToFit();
                 let size = b.frame().size;
-                let width = text.min(room - NOTICE_GAP - size.width);
+                let available = room - NOTICE_GAP - size.width;
+                let width = if text > available
+                    && let Some(short) = &n.short
+                {
+                    v.hint.setStringValue(&NSString::from_str(short));
+                    v.hint.setToolTip(Some(&NSString::from_str(&n.text)));
+                    measure().min(available)
+                } else {
+                    text.min(available)
+                };
                 let middle = v.hint.frame().mid().y;
                 let left = FOOTER_LEFT + width + NOTICE_GAP;
                 b.setFrame(rect(left, (middle - size.height / 2.0).round(), size.width, size.height));
@@ -3905,6 +3921,18 @@ impl Panel {
         }
     }
 
+    fn exclude(&self, by: Option<&AnyObject>, past: bool) {
+        let Some(by) = by else { return };
+        let item = by.downcast_ref::<NSMenuItem>().and_then(|i| i.representedObject());
+        let Some(values) = item.as_deref().unwrap_or(by).downcast_ref::<NSArray>() else { return };
+        let mut names = values.iter().filter_map(|v| v.downcast_ref::<NSString>().map(|s| s.to_string()));
+        if let (Some(bundle), Some(name)) = (names.next(), names.next()) {
+            self.stop_naming(true);
+            self.settle_text();
+            app().never_save_from(&bundle, &name, past);
+        }
+    }
+
     fn add_action(&self, menu: &NSMenu, clips: &[i64], title: &str, symbol: &str, action: Sel) -> Retained<NSMenuItem> {
         // SAFETY: every action passed here exists on this class.
         let item = unsafe {
@@ -4030,10 +4058,22 @@ impl Panel {
             add(tr().share, "square.and.arrow.up", sel!(shareClip:));
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        if let (Some(id), Some(name)) = (&clip.app_id, &clip.app_name)
-            && !app().ignores(id)
+        if let (Some(bundle), Some(name)) = (&clip.app_id, &clip.app_name)
+            && !app().ignores(bundle)
         {
-            add(&(tr().never_save_from)(name), "hand.raised", sel!(ignoreApp:));
+            // The same clip may have come from somewhere else by the time the menu is used.
+            let from = NSArray::<AnyObject>::from_slice(&[
+                &NSNumber::new_i64(id),
+                &NSString::from_str(bundle),
+                &NSString::from_str(name),
+            ]);
+            for item in [
+                add(&(tr().never_save_from)(name), "hand.raised", sel!(ignoreApp:)),
+                add(&(tr().never_and_delete)(name), "trash", sel!(ignoreAndDelete:)),
+            ] {
+                // SAFETY: the array owns immutable numbers and strings.
+                unsafe { item.setRepresentedObject(Some(&from)) };
+            }
             // Away from the most used one, which is always alone at the end.
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
@@ -4148,7 +4188,8 @@ impl Panel {
                     return None;
                 }
                 let action = item.action()?;
-                let run = RcBlock::new(move || Bool::new(app().with_panel(|p| p.run(id, action)) == Some(true)));
+                let by = item.representedObject()?;
+                let run = RcBlock::new(move || Bool::new(app().with_panel(|p| p.run(id, action, &by)) == Some(true)));
                 let new = NSAccessibilityCustomAction::alloc();
                 Some(NSAccessibilityCustomAction::initWithName_handler(new, &item.title(), Some(&run)))
             })
@@ -4162,18 +4203,18 @@ impl Panel {
             self.soon_by(sel!(pasteClip:), Some(&numbers(&self.chosen())), 0.0);
             return true;
         }
-        self.run(id, sel!(pasteClip:))
+        self.run(id, sel!(pasteClip:), &numbers(&[id]))
     }
 
     /// Selects a clip and does something with it, but only after VoiceOver has got
     /// its answer: it would wait for as long as a window stays open.
-    fn run(&self, id: i64, action: Sel) -> bool {
+    fn run(&self, id: i64, action: Sel, by: &AnyObject) -> bool {
         // Until then the list stands still. It may also bring clips that were waiting, and
         // move the row.
         self.stop_naming(true);
         let Some(row) = self.row_of(id) else { return false };
         self.select(row);
-        self.soon_by(action, Some(&numbers(&[id])), 0.0);
+        self.soon_by(action, Some(by), 0.0);
         true
     }
 

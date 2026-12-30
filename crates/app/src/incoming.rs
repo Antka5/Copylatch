@@ -120,7 +120,7 @@ pub enum Answer {
 /// with nothing in it. When something else has taken its place nobody knows any more: then
 /// the answer is no, because the next copy may be the one that was not to be saved.
 pub fn ask(r: &Request) -> Answer {
-    Answer::IsACopy(autoreleasepool(|_| {
+    let answer = autoreleasepool(|_| {
         let Some(board) = Board::of(&NSString::from_str(&r.board), r.count) else { return false };
         let Some(items) = board.items() else { return false };
         let is = board.private_copy(&items).unwrap_or_else(|| {
@@ -131,7 +131,13 @@ pub fn ask(r: &Request) -> Answer {
         let Some(items) = board.look_again() else { return false };
         let is = board.private_copy(&items).unwrap_or(is);
         is && board.is_the_same()
-    }))
+    });
+    #[cfg(feature = "self-test")]
+    {
+        crate::selftest::ASKED.store(true, Relaxed);
+        crate::selftest::hold_back(r.count);
+    }
+    Answer::IsACopy(answer)
 }
 
 /// Reads a copy and makes it ready. The page is checked first, so what is already known as

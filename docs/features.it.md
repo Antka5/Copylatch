@@ -46,7 +46,8 @@
 ## Privacy
 
 - **Finestre private.** Copylatch lascia fuori le copie che Firefox segnala come private. In Safari e Chrome lascia fuori le copie dalle finestre private quando macOS le segnala. Il pulsante Copia di una pagina in Safari può salvare il testo nella cronologia.
-- **Escludere un'app.** Fai clic destro su un elemento e scegli **Non salvare più da** con il nome della sua app. L'elenco è nelle impostazioni.
+- **Escludere un'app.** Fai clic destro su un elemento e scegli **Non salvare più da** con il nome della sua app. L'elenco è nelle impostazioni. Puoi anche eliminare gli elementi non fissati copiati da quell’app. Conta l’ultima copia. ⌘Z annulla entrambe le azioni finché il pannello è aperto. Se aggiungi l’app nelle impostazioni, gli elementi nascosti spariscono subito e Copylatch ti chiede se eliminare gli altri non fissati.
+- **Elimina gli ultimi**, nel menu dell’icona, elimina gli elementi non fissati copiati o usati negli ultimi 5, 15 o 60 minuti. Controlla il numero prima di confermare. Non puoi annullare l’operazione. Le copie ancora in arrivo quando compare la domanda sono escluse dal conteggio e possono comparire più tardi. Gli appunti del Mac non vengono svuotati.
 
 ## A modo tuo
 

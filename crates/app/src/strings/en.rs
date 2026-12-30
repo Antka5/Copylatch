@@ -171,6 +171,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "Save Image…",
     share: "Share…",
     never_save_from: |app| format!("Never Save from {app}"),
+    never_and_delete: |app| format!("Never Save from {app} and Delete Its Unpinned Clips"),
+    past_question: "Also delete what is already in the history?",
+    past_detail: |clips, apps| format!("The last copy of {clips} came from {apps}."),
     delete: "Delete",
 
     // Edit, in the menu above and in the preview, and the window it opens. The note is
@@ -195,6 +198,9 @@ pub const STRINGS: Strings = Strings {
     // The first one is there while clips are being pasted one by one.
     stop_one_by_one: "Stop Pasting One by One",
     open_history: "Open History",
+    delete_last: "Delete the Last",
+    last_question: |n| format!("Delete the clips copied or used in the last {n} minutes?"),
+    nothing_lately: |n| format!("No clips to delete in the last {n} minutes"),
     clear_history: "Clear History…",
     about_copylatch: "About Copylatch",
     open_settings: "Settings…",

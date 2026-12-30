@@ -134,6 +134,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "Zachowaj obraz…",
     share: "Udostępnij…",
     never_save_from: |app| format!("Nigdy nie zachowuj z: {app}"),
+    never_and_delete: |app| format!("Nie zachowuj z {app} i usuń nieprzypięte elementy z tej aplikacji"),
+    past_question: "Usunąć też to, co jest już w historii?",
+    past_detail: |clips, apps| format!("Ostatnio skopiowano z aplikacji {apps}: {clips}."),
     delete: "Usuń",
 
     edit: "Edytuj…",
@@ -152,6 +155,9 @@ pub const STRINGS: Strings = Strings {
 
     stop_one_by_one: "Przestań wklejać po kolei",
     open_history: "Otwórz historię",
+    delete_last: "Usuń z ostatnich",
+    last_question: |n| format!("Usunąć elementy skopiowane lub użyte w ciągu ostatnich {n} minut?"),
+    nothing_lately: |n| format!("Brak elementów do usunięcia z ostatnich {n} minut"),
     clear_history: "Wymaż historię…",
     about_copylatch: "Copylatch…",
     open_settings: "Ustawienia…",

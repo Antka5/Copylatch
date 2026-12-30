@@ -569,6 +569,13 @@ pub(super) fn speed(run: Speed, mtm: MainThreadMarker, board: &NSPasteboard, dir
                 }
             });
         }
+        // After the measurements, so these extra rows cannot change the comparison.
+        texts(1_000_000, 19_901, 20_000);
+        let start = Instant::now();
+        let chosen = app().store().last_from("com.apple.Notes").expect("clips of one app");
+        let ids = app().store().unchanged(&chosen).expect("still there");
+        assert!(ids.len() >= 20_000 && ids.len() == chosen.len());
+        println!("     checking {} clips of one app took {:?}", ids.len(), start.elapsed());
     }
     answer_setting(objc2::sel!(accessibilityDisplayShouldReduceMotion), real);
     run.launch_again();

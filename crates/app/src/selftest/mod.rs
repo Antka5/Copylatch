@@ -43,7 +43,7 @@ use objc2_app_kit::{
     NSWindow, NSWindowDidBecomeKeyNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
-use opening::opening;
+use opening::{opening, reopening};
 use pasting::{aiming, in_turn, sharing};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
@@ -564,6 +564,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("folding", &|| folding(mtm, &board, shots.as_deref())),
             ("typing", &|| by_hand(|| typing(mtm, &board, &dir))),
             ("opening", &|| opening(mtm, &board)),
+            ("reopening", &|| reopening(mtm)),
             ("gliding", &|| gliding(mtm, &board)),
             ("arriving", &|| arriving(mtm, &board, &dir)),
             ("moving", &|| moving(mtm, &dir)),

@@ -27,6 +27,7 @@
 - **Immagini** che si ingrandiscono quando ci passi sopra, da trascinare in altre app o salvare come file.
 - **Condivisione** con AirDrop, Messaggi, Mail e le altre app del menu di condivisione del Mac: fai clic destro su un elemento e scegli **Condividi…**
 - **Nessun permesso.** Scegli un elemento e viene copiato, con o senza formattazione, pronto da incollare. Se lo attivi, può anche incollare da sola.
+- **Non trovi l’icona?** Apri di nuovo Copylatch dal Finder o da Spotlight, e si apre il pannello.
 
 <img src="images/demo.gif" width="800" alt="Scrivendo «platform» Copylatch trova l'immagine di un biglietto del treno, che viene incollata in una nota. Poi tre elementi vengono scelti insieme e incollati uno alla volta in un modulo">
 

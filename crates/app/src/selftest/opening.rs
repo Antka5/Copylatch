@@ -34,6 +34,57 @@ pub(super) fn opening(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().apply(Settings::default());
 }
 
+pub(super) fn reopening(mtm: MainThreadMarker) {
+    use objc2::runtime::NSObjectProtocol;
+    let ns = NSApplication::sharedApplication(mtm);
+    let delegate = ns.delegate().expect("the application delegate");
+    check!(
+        "the delegate handles reopening",
+        delegate.respondsToSelector(sel!(applicationShouldHandleReopen:hasVisibleWindows:))
+    );
+
+    app().close_panel();
+    app().come_back(true);
+    check!("opening at login leaves the desktop alone", app().with_panel(|_| ()).is_none() && app().prefs().is_none());
+    app().come_back(false);
+    let first = app().with_panel(|p| p.windows().0);
+    check!("opening the running app shows the panel", first.is_some());
+    app().come_back(false);
+    check!("opening again keeps the same panel", first == app().with_panel(|p| p.windows().0));
+    app().close_panel();
+
+    app().new_text();
+    let editor = app().editors().into_iter().find(|e| !e.is_closed()).expect("the editor");
+    app().come_back(false);
+    check!("opening the panel leaves the editor open", !editor.is_closed() && app().with_panel(|_| ()).is_some());
+    app().close_panel();
+    editor.window().close();
+
+    let page = app().settings_page().get();
+    app().open_settings();
+    let prefs = app().prefs().expect("settings");
+    prefs.select_tab(3);
+    check!("Privacy was the last settings page", app().settings_page().get() == 3);
+    prefs.window().close();
+    app().set_shortcut_refused(true);
+    app().come_back(true);
+    check!("a refused shortcut opens nothing at login", app().prefs().is_none() && app().with_panel(|_| ()).is_none());
+    app().come_back(false);
+    let prefs = app().prefs().expect("settings for the refused shortcut");
+    let window = prefs.window();
+    let tr = crate::strings::tr();
+    check!("the refused shortcut is explained on General", {
+        app().with_panel(|_| ()).is_none()
+            && window.title().to_string() == tr.general
+            && find::<NSTextField>(&window.contentView().expect("settings contents"))
+                .iter()
+                .any(|f| f.stringValue().to_string() == tr.shortcut_taken && !f.isHidden())
+    });
+    app().set_shortcut_refused(false);
+    window.close();
+    app().settings_page().set(page);
+}
+
 /// The narrowest panel and its filters are measured once for the same texts.
 fn widths() {
     let before = strings::language();

@@ -1938,6 +1938,22 @@ fn a_written_text_and_the_format_with_that_code_are_both_recovered() {
 }
 
 #[test]
+fn a_figma_object_from_before_plain_by_default_survives_recovery() {
+    let dir = TempDir::new("rescue-figma");
+    let path = dir.0.join("history.sqlite");
+    let html = br#"<span data-buffer="<!--(figma)AA==(/figma)-->"></span>"#;
+    let mut s = Store::open(&path).unwrap();
+    let reps = vec![Representation { item: 0, uti: uti::HTML.into(), data: html.to_vec() }];
+    let c = Capture { reps, ..Default::default() };
+    let id = s.insert(&c, Kind::Text, None, 1).unwrap().id;
+    drop(s);
+    Connection::open(&path).unwrap().execute("UPDATE clips SET title = ?1", ["\"> \">"]).unwrap();
+    let (s, _) = Store::recover(&path, 1_000, None).unwrap();
+    assert_eq!(s.representations(id).unwrap(), c.reps);
+    assert_eq!(ids(&s, "figma"), [id]);
+}
+
+#[test]
 fn a_format_that_is_left_alone_is_recovered() {
     let dir = TempDir::new("rescue-format");
     let path = dir.0.join("history.sqlite");

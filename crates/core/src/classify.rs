@@ -84,6 +84,13 @@ pub struct Capture {
     pub source_url: Option<String>,
 }
 
+/// Figma carries the object itself inside the HTML, even for shapes without words.
+pub fn is_design(rep: &Representation) -> bool {
+    rep.uti == uti::HTML
+        && std::str::from_utf8(&rep.data)
+            .is_ok_and(|html| html.contains("<!--(figma)") || html.contains("&lt;!--(figma)"))
+}
+
 impl Capture {
     /// Decides the kind, drops redundant formats and works out the source.
     /// Returns `None` when there is nothing worth keeping.
@@ -107,6 +114,10 @@ impl Capture {
             Kind::Image
         } else if text_is_link {
             Kind::Link
+        } else if !has_text && self.reps.iter().any(is_design) {
+            // Otherwise different objects with the same blank text share a fingerprint.
+            self.reps.retain(|r| r.uti != uti::TEXT || std::str::from_utf8(&r.data).is_err());
+            Kind::Text
         } else if has_text || only_rich || self.markup_text().is_some_and(|t| !t.is_empty()) {
             Kind::Text
         } else {
@@ -205,7 +216,7 @@ impl Capture {
             ),
             Kind::Text | Kind::Link => match self.text() {
                 Some(t) => text::title(&t),
-                None => text::title(&self.markup_text().unwrap_or_default()),
+                None => text::title(&self.markup_label()),
             },
         }
     }
@@ -217,7 +228,7 @@ impl Capture {
             Kind::File => self.files().join("\n"),
             Kind::Text | Kind::Link => match self.text() {
                 Some(t) => text::prefix(&t, text::SEARCH_CHARS).to_string(),
-                None => self.markup_text().unwrap_or_default(),
+                None => self.markup_label(),
             },
         };
         text::fold(text::prefix(&raw, text::SEARCH_CHARS))
@@ -248,6 +259,11 @@ impl Capture {
             }
         }
         h.finalize().into()
+    }
+
+    fn markup_label(&self) -> String {
+        let words = self.markup_text().unwrap_or_default();
+        if words.is_empty() && self.reps.iter().any(is_design) { "Figma".into() } else { words }
     }
 
     /// Readable text for the rare apps that only provide HTML.
@@ -522,6 +538,37 @@ mod tests {
     fn html_only() {
         let (c, k) = cap(&[(uti::HTML, "<p>Uno &amp; <b>due</b></p>")]).normalize().unwrap();
         assert_eq!((k, c.title(k).as_str()), (Kind::Text, "Uno & due"));
+    }
+
+    #[test]
+    fn figma_objects_keep_their_words_or_take_the_name_of_the_app() {
+        let shape = r#"<span data-metadata="<!--(figmeta)AQ==(/figmeta)-->"></span><span data-buffer="<!--(figma)AA==(/figma)-->"></span>"#;
+        let escaped = shape.replace("<!--", "&lt;!--").replace("-->", "--&gt;");
+        let button = format!("{shape}<b>Buy now</b>");
+        for (html, plain, title) in [
+            (shape, None, "Figma"),
+            (shape, Some(""), "Figma"),
+            (&escaped, Some("  "), "Figma"),
+            (&button, None, "Buy now"),
+            (&button, Some("  "), "Buy now"),
+            (&button, Some("Order"), "Order"),
+        ] {
+            let mut reps = vec![(uti::HTML, html)];
+            if let Some(t) = plain {
+                reps.push((uti::TEXT, t));
+            }
+            let (c, k) = cap(&reps).normalize().unwrap();
+            assert_eq!(k, Kind::Text);
+            assert_eq!(c.title(k), title);
+            assert_eq!(c.search_text(k), text::fold(title));
+            assert_eq!(c.first(uti::HTML).unwrap().data, html.as_bytes());
+        }
+        let print =
+            |html: &str| cap(&[(uti::HTML, html), (uti::TEXT, " ")]).normalize().unwrap().0.fingerprint(Kind::Text);
+        assert_ne!(print(shape), print(&shape.replace("AA==", "Ag==")));
+        for html in ["<meta charset='utf-8'>", "<span data-x='y'></span>"] {
+            assert!(cap(&[(uti::HTML, html)]).normalize().is_none());
+        }
     }
 
     #[test]

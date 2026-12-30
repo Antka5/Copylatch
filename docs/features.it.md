@@ -38,6 +38,10 @@
 - **Cancella quando esci.** Attivalo in **Impostazioni → Cronologia**: quando esci, fai il logout o spegni il Mac restano solo gli elementi fissati. Un blocco o un aggiornamento di Copylatch non cancellano niente. Se in quel momento il disco non è scrivibile, riprova alla prossima uscita. All’inizio è disattivato.
 - **Eliminato per sbaglio?** ⌫ elimina gli elementi selezionati senza chiedere, e ⌘Z li riporta indietro, un'eliminazione dopo l'altra, finché il pannello è aperto. Annulla anche quando fissi un elemento e lo perdi di vista.
 - **Pausa** solo per la prossima copia, per 15 minuti, per un'ora, fino a domani mattina o finché non riprendi tu. Tranne nell'ultimo caso, ricomincia a salvare da sola.
+
+## Privacy
+
+- **Finestre private.** Copylatch lascia fuori le copie che Firefox segnala come private. In Safari e Chrome lascia fuori le copie dalle finestre private quando macOS le segnala. Il pulsante Copia di una pagina in Safari può salvare il testo nella cronologia.
 - **Escludere un'app.** Fai clic destro su un elemento e scegli **Non salvare più da** con il nome della sua app. L'elenco è nelle impostazioni.
 
 ## A modo tuo

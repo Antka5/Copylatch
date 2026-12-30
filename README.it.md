@@ -71,6 +71,8 @@ Se invece trascini tu Copylatch nel Cestino, restano entrambe in `~/Library/Appl
 
 Copylatch non invia da nessuna parte quello che copi, a meno che non sia tu a condividerlo, e anche il testo nelle immagini viene letto sul tuo Mac. L'unico collegamento che Copylatch fa è a GitHub, una volta al giorno, per cercare una nuova versione: non invia nulla su di te o su ciò che copi, e si può disattivare nelle impostazioni. I contenuti che un'app segna come riservati, come fanno i gestori di password, non vengono letti né salvati.
 
+Copylatch lascia fuori le copie che Firefox segnala come private. In Safari e Chrome lascia fuori le copie dalle finestre private quando macOS le segnala. Il pulsante Copia di una pagina in Safari può salvare il testo nella cronologia.
+
 Le estensioni dei gestori di password non possono segnare quello che copiano. In Chrome e nei browser simili, Copylatch lascia fuori quello che secondo il browser è stato copiato nella finestra dell'estensione di 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, KeePassXC o Enpass. **Una password copiata da un'estensione in Safari o Firefox, o da quello che un'estensione mostra dentro una pagina, viene salvata come qualsiasi testo**: copiala dall'app del gestore di password, oppure metti in pausa Copylatch per la prossima copia.
 
 Chiavi di accesso, token e numeri di carta appaiono come puntini: restano solo in memoria, mai nella cronologia, e spariscono dopo 10 minuti, a meno che tu non li conservi o li fissi. Copylatch riconosce i tipi più comuni, non tutti: una semplice password sembra una parola qualsiasi. Puoi disattivare tutto questo nelle impostazioni.

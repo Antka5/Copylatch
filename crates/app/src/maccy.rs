@@ -195,7 +195,7 @@ fn wanted(items: Vec<Item>, s: &Settings) -> (Vec<Ready>, Left) {
     let (mut clips, mut left) = (Vec::with_capacity(items.len()), Left::default());
     for Item { mut clip, secret } in items {
         let found = clip.found();
-        let out = if found.capture.app_id.as_ref().is_some_and(|id| s.ignored_apps.contains(id)) {
+        let out = if !s.lets_in(found.capture.app_id.as_deref(), false) {
             &mut left.unwanted
         } else if s.hide_secrets && secret && !found.pinned {
             // Here an old one is of no use. But whoever pinned something wants it, whatever it is.

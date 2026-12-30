@@ -209,6 +209,11 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Checked when a copy arrives and again just before saving it.
+    pub fn lets_in(&self, app: Option<&str>, _remote: bool) -> bool {
+        !app.is_some_and(|id| self.ignored_apps.iter().any(|a| a == id))
+    }
+
     /// What the menus offer. 0 means forever, and no limit.
     pub const DAYS: [u32; 7] = [1, 7, 30, 90, 180, 365, 0];
     pub const SPACES: [u32; 6] = [100, 250, 500, 1000, 5000, 0];

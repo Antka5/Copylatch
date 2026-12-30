@@ -213,6 +213,13 @@ pub(super) fn arriving(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
         a.len() > 3 && a.len() == b.len() && a.iter().zip(b).all(|(a, b)| Retained::as_ptr(a) == Retained::as_ptr(b))
     };
     check!("a copy of something else leaves the preview alone", same(&before, &shown()));
+    let before = shown();
+    // AppKit can report a selection change while an arrival moves the selected row.
+    // Send it inside the same update, even on systems that keep the selection silently.
+    super::ARRIVAL_SELECTION_NOTICE.set(true);
+    text("ancora uno");
+    spin(mtm, 0.3);
+    check!("an arrival's selection notification leaves the same preview alone", same(&before, &shown()));
     let first = views::full_date(clip("nota 2").first_at);
     text("nota 2");
     let again = clip("nota 2");

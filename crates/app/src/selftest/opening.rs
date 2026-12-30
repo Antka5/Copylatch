@@ -2,7 +2,7 @@
 
 use super::helpers::{
     Item, answer_setting, clips, copy, delete_all, drawing, edge, filters, find, increase_contrast, list, marks,
-    name_field, painted, press, says, spin, wait, write,
+    name_field, painted, press, press_in, says, spin, wait, write,
 };
 use super::{FAILED, HOLD_THUMBS, NO_THUMBS, THUMBS};
 use crate::app::app;
@@ -55,10 +55,44 @@ pub(super) fn reopening(mtm: MainThreadMarker) {
 
     app().new_text();
     let editor = app().editors().into_iter().find(|e| !e.is_closed()).expect("the editor");
-    app().come_back(false);
-    check!("opening the panel leaves the editor open", !editor.is_closed() && app().with_panel(|_| ()).is_some());
+    let gave_back = std::cell::Cell::new(false);
+    app().come_back_with(false, || gave_back.set(true));
+    check!("opening the panel leaves the editor open", {
+        !editor.is_closed() && !gave_back.get() && app().with_panel(|_| ()).is_some()
+    });
     app().close_panel();
+    editor.text().setString(&NSString::from_str("A changed draft"));
+    editor.window().performClose(None);
+    check!("closing the changed editor asks what to do", editor.asks());
+    for refused in [false, true] {
+        let gave_back = std::cell::Cell::new(false);
+        app().set_shortcut_refused(refused);
+        super::KEYBOARD_REQUEST.set(0);
+        app().come_back_with(false, || gave_back.set(true));
+        let target = super::KEYBOARD_REQUEST.get();
+        let has_keyboard = target == editor.window().windowNumber();
+        check!("reopening routes the keyboard to the unanswered question", {
+            has_keyboard && !gave_back.get() && app().prefs().is_none() && app().with_panel(|_| ()).is_none()
+        });
+        if has_keyboard {
+            press_in(mtm, editor.window(), 36, "\r", NSEventModifierFlags::empty());
+        }
+        check!("Return keeps the draft open", {
+            !editor.asks() && !editor.is_closed() && editor.text().string().to_string() == "A changed draft"
+        });
+        app().close_panel();
+        if let Some(prefs) = app().prefs() {
+            prefs.window().close();
+        }
+        editor.ask(true);
+    }
+    app().set_shortcut_refused(false);
     editor.window().close();
+    let gave_back = std::cell::Cell::new(false);
+    check!("the closed editor has not been reaped yet", app().editors().iter().any(|e| e.is_closed()));
+    app().come_back_with(false, || gave_back.set(true));
+    check!("reopening returns the keyboard before reaping a closed editor", gave_back.get());
+    app().close_panel();
 
     let page = app().settings_page().get();
     app().open_settings();

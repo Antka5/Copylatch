@@ -1554,6 +1554,16 @@ impl App {
     }
 
     pub fn come_back(&self, at_login: bool) {
+        self.come_back_with(at_login, || {
+            let v = self.ivars();
+            if v.live {
+                let behind = v.behind.borrow().clone();
+                share::give_back(self.mtm(), behind.as_deref());
+            }
+        });
+    }
+
+    pub(crate) fn come_back_with(&self, at_login: bool, give_back: impl FnOnce()) {
         if at_login {
             return;
         }
@@ -1561,13 +1571,16 @@ impl App {
         if NSApplication::sharedApplication(self.mtm()).modalWindow().is_some() {
             return;
         }
+        let v = self.ivars();
+        let asking = v.editors.borrow().iter().rev().find(|e| !e.is_closed() && e.is_asking()).cloned();
+        if let Some(editor) = asking {
+            return editor.show();
+        }
         if self.shortcut_refused() {
             return self.show_settings(Some(tr().general));
         }
-        let v = self.ivars();
-        if v.live && v.editors.borrow().is_empty() && v.prefs.borrow().is_none() {
-            let behind = v.behind.borrow().clone();
-            share::give_back(self.mtm(), behind.as_deref());
+        if !v.editors.borrow().iter().any(|e| !e.is_closed()) && v.prefs.borrow().is_none() {
+            give_back();
         }
         self.open_panel(false);
     }
@@ -3530,6 +3543,9 @@ pub fn several_clips(done: &str, count: usize) -> String {
 pub fn present(window: &NSWindow, take_keyboard: bool) {
     #[cfg(feature = "self-test")]
     if crate::selftest::hide(window) {
+        if take_keyboard {
+            crate::selftest::KEYBOARD_REQUEST.set(window.windowNumber());
+        }
         return;
     }
     if take_keyboard {

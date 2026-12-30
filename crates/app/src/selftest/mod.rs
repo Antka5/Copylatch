@@ -99,6 +99,12 @@ pub static WORK: Mutex<Option<PathBuf>> = Mutex::new(None);
 type OnFlush = Box<dyn Fn(&Path) -> Option<i32>>;
 
 thread_local! {
+    pub static ARRIVAL_SELECTION_NOTICE: Cell<bool> = const { Cell::new(false) };
+    /// The last hidden window presented with a request for the keyboard.
+    pub static KEYBOARD_REQUEST: Cell<isize> = const { Cell::new(0) };
+}
+
+thread_local! {
     /// What happens right before the installed app is replaced, once.
     static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// Told about all that an update writes to the disk for good. It may answer with an error.

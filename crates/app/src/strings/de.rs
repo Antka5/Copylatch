@@ -128,6 +128,7 @@ pub const STRINGS: Strings = Strings {
     rename: "Umbenennen",
     show_in_history: "Im Verlauf anzeigen",
     copy_text: "Text kopieren",
+    copy_color: "Farbe kopieren als",
     save_image: "Bild sichern\u{a0}…",
     share: "Teilen\u{a0}…",
     never_save_from: |app| format!("Nie aus {app} sichern"),

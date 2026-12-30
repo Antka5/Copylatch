@@ -142,7 +142,8 @@ pub const STRINGS: Strings = Strings {
 
     // Right click on a clip. "Rename" is the word of the Finder. "Copy Text" is for an
     // image with a text in it, and is a button of the preview too, next to "Save…". So is
-    // the action that changes whether a formatted text keeps its formatting.
+    // the action that changes whether a formatted text keeps its formatting. "Copy Color
+    // As" opens a menu with codes, such as "rgb(255, 136, 0)".
     paste: "Paste",
     paste_plain: "Paste as Plain Text",
     paste_formatted: "Paste with Formatting",
@@ -166,6 +167,7 @@ pub const STRINGS: Strings = Strings {
     rename: "Rename",
     show_in_history: "Show in History",
     copy_text: "Copy Text",
+    copy_color: "Copy Color As",
     save_image: "Save Image…",
     share: "Share…",
     never_save_from: |app| format!("Never Save from {app}"),

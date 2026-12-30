@@ -17,7 +17,7 @@ use crate::views::{
 use crate::voice;
 use block2::{RcBlock, StackBlock};
 use copylatch_core::several::Separator;
-use copylatch_core::{Arrangement, Kind, PanelPosition, Query, Row, Settings, Together, uti};
+use copylatch_core::{Arrangement, Kind, PanelPosition, Query, Row, Settings, Together, text, uti};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -961,6 +961,19 @@ define_class!(
         #[unsafe(method(copyAndDelete:))]
         fn copy_and_delete(&self, by: Option<&AnyObject>) { self.use_and_delete(by, false) }
 
+        #[unsafe(method(copyColor:))]
+        fn copy_color(&self, item: &NSMenuItem) {
+            self.act(Some(item), |id| {
+                self.try_with(&[id], |_| {
+                    let tag = item.tag();
+                    let color = ((tag >> 2) as u32).to_be_bytes();
+                    let clip = app().store().clip(id).ok().flatten();
+                    if clip.as_ref().and_then(true_color).map(|c| c.0) != Some(color) { return false; }
+                    app().copy_from(id, text::color_forms(color)[(tag & 3) as usize].clone())
+                });
+            });
+        }
+
         #[unsafe(method(copyImageText:))]
         fn copy_image_text(&self, by: Option<&AnyObject>) {
             self.act(by, |id| {
@@ -1144,6 +1157,17 @@ fn put_caret_at_end(field: &NSTextField) {
 /// These clips, for a menu item or a button to carry.
 pub fn numbers(clips: &[i64]) -> Retained<NSArray<NSNumber>> {
     NSArray::from_retained_slice(&clips.iter().map(|id| NSNumber::new_i64(*id)).collect::<Vec<_>>())
+}
+
+/// The title can hide characters. Check the original too, allowing up to four
+/// bytes beyond the limit in case the last UTF-8 character would be cut short.
+fn true_color(clip: &copylatch_core::Clip) -> Option<([u8; 4], String)> {
+    if clip.hidden.is_some() {
+        return None;
+    }
+    let color = views::clip_color(clip)?;
+    let raw = app().store().text(clip.id, 68).ok()??;
+    (raw.len() <= 64 && text::color(&raw)? == color).then_some((color, raw))
 }
 
 /// The clips that whoever asks for something carries. VoiceOver has nothing but them.
@@ -3958,6 +3982,23 @@ impl Panel {
         }
         if paste {
             add(tr().copy, "doc.on.doc", sel!(copyClip:));
+        }
+        if let Some((color, raw)) = true_color(&clip) {
+            let forms = NSMenu::initWithTitle(NSMenu::alloc(self.mtm()), &NSString::from_str(tr().copy_color));
+            for (index, form) in text::color_forms(color).iter().enumerate() {
+                if form != raw.trim() {
+                    self.add_action(&forms, &[id], form, "", sel!(copyColor:));
+                    forms
+                        .itemAtIndex(forms.numberOfItems() - 1)
+                        .unwrap()
+                        .setTag((u32::from_be_bytes(color) as isize) << 2 | index as isize);
+                }
+            }
+            let holder = NSMenuItem::new(self.mtm());
+            holder.setSubmenu(Some(&forms));
+            holder.setTitle(&NSString::from_str(tr().copy_color));
+            views::set_symbol(&holder, "paintpalette");
+            menu.addItem(&holder);
         }
         if clip.hidden.is_some() {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));

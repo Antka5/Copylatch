@@ -124,6 +124,7 @@ pub const STRINGS: Strings = Strings {
     rename: "Renommer",
     show_in_history: "Afficher dans l’historique",
     copy_text: "Copier le texte",
+    copy_color: "Copier la couleur en",
     save_image: "Enregistrer l’image…",
     share: "Partager…",
     never_save_from: |app| format!("Ne plus rien garder de {app}"),

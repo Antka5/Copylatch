@@ -320,3 +320,61 @@ pub(super) fn plain_first(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().set_language(language);
     spin(mtm, 0.1);
 }
+
+pub(super) fn color_forms(mtm: MainThreadMarker, board: &NSPasteboard) {
+    app().close_panel();
+    delete_all();
+    let menu = |s: &str| {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+        let id = newest();
+        app().open_panel(false);
+        let forms = app()
+            .with_panel(|p| {
+                p.select_clip(id);
+                let row = (0..256).find(|r| p.is_clip(*r)).unwrap();
+                p.clip_menu(row).itemArray().iter().find(|i| i.title().to_string() == tr().copy_color)?.submenu()
+            })
+            .flatten();
+        (id, forms)
+    };
+    check!("a color only in the title has no menu", menu("r\u{200B}gb(1,2,3)").1.is_none());
+    app().close_panel();
+    let (id, forms) = menu("#FF0000");
+    check!("a color has other forms", forms.is_some());
+    if let Some(forms) = forms {
+        let titles = forms.itemArray().iter().map(|i| i.title().to_string()).collect::<Vec<_>>();
+        check!("only the other two forms", titles == ["rgb(255, 0, 0)", "hsl(0, 100%, 50%)"]);
+        check!(
+            "VoiceOver skips the submenu holder",
+            app().with_panel(|p| p.spoken_actions(id).iter().all(|a| a.name().to_string() != tr().copy_color))
+                == Some(true)
+        );
+        let unchanged = || {
+            let count = board.changeCount();
+            let beeps = app().beeps();
+            forms.performActionForItemAtIndex(0);
+            board.changeCount() == count && app().beeps() == beeps + 1 && app().with_panel(|_| ()).is_some()
+        };
+        check!("the red command refuses blue", app().rewrite(Some(id), "#0000FF") && unchanged());
+        check!("and an ordinary word", app().rewrite(Some(id), "rosso") && unchanged());
+        app().delete(&[id]);
+        check!("and a deleted clip", unchanged());
+    }
+    app().close_panel();
+    let (id, forms) = menu("rgba(255, 136, 0, 0.5)");
+    let before = super::helpers::titles("");
+    if let Some(forms) = forms {
+        forms.performActionForItemAtIndex(1);
+    }
+    check!(
+        "the form is copied alone and the original stays",
+        board
+            .stringForType(&NSString::from_str(uti::TEXT))
+            .is_some_and(|s| s.to_string() == "hsla(32, 100%, 50%, 0.5)")
+            && app().with_panel(|_| ()).is_none()
+            && newest() == id
+            && super::helpers::titles("") == before
+    );
+    app().close_panel();
+    delete_all();
+}

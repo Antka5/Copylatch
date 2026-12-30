@@ -120,6 +120,7 @@ pub const STRINGS: Strings = Strings {
     rename: "重新命名",
     show_in_history: "在历史记录中显示",
     copy_text: "拷贝文本",
+    copy_color: "拷贝颜色为",
     save_image: "存储图片…",
     share: "共享…",
     never_save_from: |app| format!("不再存储来自“{app}”的内容"),

@@ -120,6 +120,7 @@ pub const STRINGS: Strings = Strings {
     rename: "名称変更",
     show_in_history: "履歴に表示",
     copy_text: "テキストをコピー",
+    copy_color: "カラーを別の形式でコピー",
     save_image: "画像を保存…",
     share: "共有…",
     never_save_from: |app| format!("“{app}”からは保存しない"),

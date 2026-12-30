@@ -17,7 +17,7 @@
 - **Torna al suo posto.** Hai trovato ciò che cercavi? ⌘L svuota la ricerca e mostra quell'elemento nella lista completa, fra quelli prima e dopo. La lista segue l'ultimo uso, quindi un elemento che hai incollato di nuovo sta accanto a ciò che hai usato in quel momento. Quelli fissati si vedono tra i fissati.
 - **Dà un nome alle cose.** Con ⌘R un elemento diventa «IBAN» o «Indirizzo ufficio», e la lista lo mostra al posto delle prime parole. La ricerca trova sia il nome sia il contenuto, e ciò che incolli non cambia.
 - **Dice da dove viene una copia:** app, data, numero di copie e, quando il browser lo comunica, il sito.
-- **Colori.** Il codice di un colore, come `#FF8800`, mostra il suo colore nell'elenco, e più grande nell'anteprima.
+- **Colori.** Copia un codice come `#FF8800`, `rgb(255, 136, 0)` o `hsl(32, 100%, 50%)` per vedere il colore nell’elenco e più grande nell’anteprima. Fai clic con il tasto destro e scegli **Copia colore come** per cambiare formato. L’opacità resta la stessa e nella cronologia rimane solo l’originale.
 
 ## Usare
 

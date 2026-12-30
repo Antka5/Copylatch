@@ -409,7 +409,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         let alerts = [
             (question.alert.clone(), "uninstall"),
             (crate::app::clear_question(mtm), "clear"),
-            (settings_file::question(mtm, true, true, true), "import"),
+            (settings_file::question(mtm, true, true, true, true), "import"),
             (by_hand(tr().uninstall_by_hand), "uninstall-by-hand"),
             (
                 uninstall::by_hand(mtm, tr().not_all_deleted, &uninstall::left("disk I/O error", Keep::default())),

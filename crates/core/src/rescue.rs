@@ -77,7 +77,9 @@ pub(crate) fn rescue(damaged: &Path, new: &mut Connection, now: i64) -> Result<R
     let Ok(old) = Connection::open_with_flags(damaged, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
         return Ok(Rescued::default());
     };
-    let (settings, last_too) = settings(&old, new)?;
+    let (settings, mark) = settings(&old, new)?;
+    let manual = mark.as_ref().is_some_and(|s| !s.starts_with('+'));
+    let last_too = mark.map(|s| s.parse().unwrap_or(0));
 
     let (mut ids, known) = clips(&old);
     let reps = representations(&old);
@@ -126,9 +128,10 @@ pub(crate) fn rescue(damaged: &Path, new: &mut Connection, now: i64) -> Result<R
     let next = next.ok().filter(|n| (1..MOST_IDS).contains(n)).unwrap_or(0).max(last);
     new.execute("DELETE FROM sqlite_sequence WHERE name = 'clips'", [])?;
     new.execute("INSERT INTO sqlite_sequence SELECT 'clips', MAX(?1, COALESCE(MAX(id), 0)) FROM clips", [next])?;
-    // Clearing deletes the damaged files too: none may stay behind with what was cleared.
-    // Unless it is not certain which ones those are.
-    done.all = if sure { done.all || last > 0 } else { done.all && last == 0 };
+    // Only a manual clear also discards the original when a pin may have been lost.
+    if last > 0 {
+        done.all = sure && (done.all || manual);
+    }
     Ok(done)
 }
 
@@ -153,7 +156,8 @@ fn clip(
     // whose contents were never there.
     let empty = |f: &Facts| f.print.is_empty() || is_hidden(&f.print);
     if cleared && !facts.as_ref().is_ok_and(|f| f.pin.is_some()) || facts.as_ref().is_ok_and(empty) {
-        return Ok((None, true));
+        // A missing row could have held a pin.
+        return Ok((None, facts.is_ok()));
     }
     let mut parts: Vec<(i64, Representation)> = Vec::new();
     for rep in reps {
@@ -304,8 +308,8 @@ fn representations(old: &Connection) -> BTreeMap<i64, BTreeSet<i64>> {
 }
 
 /// Copies the settings, with what the storage keeps next to them. Returns whether all
-/// of them were there, and apart the last clip that was cleared.
-fn settings(old: &Connection, new: &Connection) -> Result<(bool, Option<i64>)> {
+/// of them were there, and the original clearing mark.
+fn settings(old: &Connection, new: &Connection) -> Result<(bool, Option<String>)> {
     let (mut pairs, mut all) = (BTreeMap::<String, String>::new(), false);
     for order in ["", " DESC"] {
         all |= scan(old, &format!("SELECT key, value FROM settings ORDER BY key{order}"), |r| {
@@ -313,7 +317,7 @@ fn settings(old: &Connection, new: &Connection) -> Result<(bool, Option<i64>)> {
             Ok(())
         });
     }
-    let last = pairs.remove(CLEARING).map(|last| last.parse().unwrap_or(0));
+    let last = pairs.remove(CLEARING);
     for (key, value) in pairs {
         new.execute("INSERT OR REPLACE INTO settings VALUES(?1, ?2)", [key, value])?;
     }

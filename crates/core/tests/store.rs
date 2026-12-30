@@ -993,6 +993,27 @@ fn the_contents_are_saved_also_without_what_was_known_of_them() {
 }
 
 #[test]
+fn clearing_on_quit_needs_both_settings_after_recovery() {
+    for old in [None, Some("0"), Some("1")] {
+        for backup in [None, Some("0"), Some("1")] {
+            let dir = TempDir::new("recover-quit");
+            let path = dir.0.join("history.sqlite");
+            drop(Store::open(&path).unwrap());
+            if let Some(value) = old {
+                Connection::open(&path)
+                    .unwrap()
+                    .execute("INSERT INTO settings VALUES ('clear_on_quit', ?1)", [value])
+                    .unwrap();
+            }
+            let copy = backup.map(|v| Settings::from_pairs(&[("clear_on_quit".into(), v.into())].into()));
+            let (store, _) = Store::recover(&path, 1_000_000, copy.as_ref()).unwrap();
+            let pairs = store.settings().unwrap().to_pairs();
+            assert_eq!(pairs.iter().any(|(k, v)| *k == "clear_on_quit" && v == "1"), old == Some("1") && old == backup);
+        }
+    }
+}
+
+#[test]
 fn what_was_being_cleared_is_not_set_aside() {
     let dir = TempDir::new("rescue-clearing");
     let path = dir.0.join("history.sqlite");
@@ -2105,4 +2126,47 @@ fn two_pictures_are_never_read_as_one() {
     assert_eq!(put(&mut s, &together(&[&[1; 25]]), 2), id);
     assert_eq!(s.read_image(id, 1, &mut read, 10).unwrap(), None);
     assert_eq!(in_pieces(&s, id).unwrap().0, [1; 25]);
+}
+
+#[test]
+fn a_quit_mark_keeps_the_original_when_pins_are_unreadable() {
+    for damage_settings in [false, true] {
+        let dir = TempDir::new("quit-rescue");
+        let path = dir.0.join("history.sqlite");
+        filled(&path);
+        let s = Store::open(&path).unwrap();
+        s.clear_on_quit().unwrap();
+        s.clear_some().unwrap();
+        drop(s);
+        let s = Store::open(&path).unwrap();
+        assert_eq!(ids(&s, ""), [9, 4]);
+        s.start_clearing().unwrap();
+        s.stop_clearing().unwrap();
+        drop(s);
+        let mut broken = vec![root(&path, "clips")];
+        if damage_settings {
+            broken.push(root(&path, "settings"));
+        }
+        ruin(&path, broken);
+        let (s, found) = Store::recover(&path, 1_000_000, None).unwrap();
+        assert!(ids(&s, "").is_empty());
+        assert!(found.kept.is_some_and(|p| p.exists()));
+    }
+}
+
+#[test]
+fn cancelling_a_second_clear_restores_the_first_mark() {
+    let dir = TempDir::new("quit-undo");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    text(&mut s, "old", 1);
+    s.clear_on_quit().unwrap();
+    drop(s);
+    let mut s = Store::open(&path).unwrap();
+    let new = text(&mut s, "new", 2);
+    s.start_clearing().unwrap();
+    s.stop_clearing().unwrap();
+    let visible = ids(&s, "");
+    drop(s);
+    assert_eq!((visible, ids(&Store::open(&path).unwrap(), "")), (vec![new], vec![new]));
 }

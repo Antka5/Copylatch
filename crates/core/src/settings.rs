@@ -136,6 +136,7 @@ pub struct Settings {
     pub read_images: bool,
     /// Hold keys and card numbers only in memory, for some minutes.
     pub hide_secrets: bool,
+    pub clear_on_quit: bool,
     /// Days to keep each kind. 0 means forever.
     pub text_days: u32,
     pub image_days: u32,
@@ -175,6 +176,7 @@ impl Default for Settings {
             save_files: true,
             read_images: true,
             hide_secrets: true,
+            clear_on_quit: false,
             text_days: 0,
             image_days: 90,
             file_days: 90,
@@ -278,6 +280,7 @@ impl Settings {
             ("save_files", b(self.save_files)),
             ("read_images", b(self.read_images)),
             ("hide_secrets", b(self.hide_secrets)),
+            ("clear_on_quit", b(self.clear_on_quit)),
             ("text_days", self.text_days.to_string()),
             ("image_days", self.image_days.to_string()),
             ("file_days", self.file_days.to_string()),
@@ -332,6 +335,7 @@ impl Settings {
             save_files: flag("save_files", d.save_files),
             read_images: flag("read_images", d.read_images),
             hide_secrets: flag("hide_secrets", d.hide_secrets),
+            clear_on_quit: flag("clear_on_quit", d.clear_on_quit),
             text_days: number("text_days", d.text_days),
             image_days: number("image_days", d.image_days),
             file_days: number("file_days", d.file_days),
@@ -427,8 +431,17 @@ mod tests {
     }
 
     #[test]
+    fn only_an_explicit_one_clears_on_quit() {
+        assert!(!Settings::from_pairs(&file(&[])).clear_on_quit);
+        for value in ["", "yes", "0", "1"] {
+            assert_eq!(Settings::from_pairs(&file(&[("clear_on_quit", value)])).clear_on_quit, value == "1");
+        }
+    }
+
+    #[test]
     fn settings_move_to_another_mac() {
         let there = Settings {
+            clear_on_quit: true,
             hotkey: Hotkey { key_code: 9, modifiers: modifier::CONTROL },
             panel: Arrangement { spot: Some((250_000, 1_000)), width: Some(640), height: None },
             look: Look { theme: Theme::Dark, tint: Tint::Pink, lines: 1, text_size: 115 },

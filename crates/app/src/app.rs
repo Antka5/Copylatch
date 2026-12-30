@@ -232,6 +232,11 @@ pub struct Ivars {
     chosen_in: Cell<Option<i32>>,
     /// A new version is in place and waits for this one to quit.
     restarting: Cell<bool>,
+    /// The next termination request comes from the updater.
+    asks_to_restart: Cell<bool>,
+    /// The request that was accepted, even while a second one is refused.
+    quits_to_restart: Cell<bool>,
+    uninstalling: Cell<bool>,
     beeps: Cell<u32>,
     taps: Cell<u32>,
     /// The clip in the notification on show.
@@ -268,6 +273,7 @@ define_class!(
         /// Whoever asks: our menu, macOS at the end of the day, or an update.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
+            let to_restart = self.ivars().asks_to_restart.take();
             let waiting = self.ivars().leaving.get() == Some(Leaving::Quitting);
             let mut settled = self.settle_texts(Leaving::Quitting);
             if settled && self.is_pasting() {
@@ -275,9 +281,12 @@ define_class!(
                 self.ivars().leaving.set(Some(Leaving::Quitting));
                 settled = false;
             }
+            if settled || !waiting {
+                self.ivars().quits_to_restart.set(to_restart);
+            }
             match settled {
                 #[cfg(feature = "self-test")]
-                true if !self.ivars().live => {
+                true if !self.ivars().live && !crate::selftest::EXIT_PROCESS.get() => {
                     crate::selftest::has_quit();
                     NSApplicationTerminateReply::TerminateCancel
                 }
@@ -427,7 +436,13 @@ define_class!(
         /// the app any more: every changed text has had its answer.
         #[unsafe(method(leaving:))]
         fn leaving(&self, _: &NSNotification) {
-            self.finish_deleting();
+            let v = self.ivars();
+            let clear = v.settings.borrow().clear_on_quit && !v.quits_to_restart.get() && !v.uninstalling.get();
+            if clear {
+                let _ = self.begin_clearing(false);
+            } else {
+                self.finish_deleting();
+            }
             self.finish_erasing();
             self.ivars().queue.stop();
             check("cannot forget the hidden clips", self.store().forget_hidden());
@@ -442,7 +457,9 @@ define_class!(
 
         #[unsafe(method(restart:))]
         fn restart_action(&self, _: Option<&AnyObject>) {
+            self.ask_to_restart();
             NSApplication::sharedApplication(self.mtm()).terminate(None);
+            self.ivars().asks_to_restart.set(false);
         }
 
         #[unsafe(method(sayDamaged:))]
@@ -742,6 +759,9 @@ impl App {
             leaving: Cell::default(),
             pasting: Cell::default(),
             restarting: Cell::default(),
+            asks_to_restart: Cell::default(),
+            quits_to_restart: Cell::default(),
+            uninstalling: Cell::default(),
             beeps: Cell::default(),
             taps: Cell::default(),
             notified: Cell::default(),
@@ -819,6 +839,13 @@ impl App {
             // Lets macOS group our wake-ups with others and save energy.
             timer.setTolerance(CHECK_EVERY / 5.0);
             NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        }
+        self.observe_quit();
+    }
+
+    pub fn observe_quit(&self) {
+        // SAFETY: the observer lives for the process and accepts one notification.
+        unsafe {
             NSNotificationCenter::defaultCenter().addObserver_selector_name_object(
                 self,
                 sel!(leaving:),
@@ -1379,6 +1406,17 @@ impl App {
                 return NSApplication::sharedApplication(self.mtm()).terminate(None);
             }
         }
+        // A recovery can turn off automatic deletion. Don't put the old value back on the next save.
+        if v.damaged.borrow().is_some()
+            && v.settings.borrow().clear_on_quit
+            && !self.store().settings().is_ok_and(|s| s.clear_on_quit)
+        {
+            v.settings.borrow_mut().clear_on_quit = false;
+            self.save_settings();
+            if let Some(p) = v.prefs.borrow().as_ref() {
+                p.refresh();
+            }
+        }
         // Whoever is looking at the list is told now, the others when they come.
         if v.damaged.borrow().is_some() && v.panel.borrow().is_some() {
             self.close_panel();
@@ -1797,6 +1835,10 @@ impl App {
             return self.answer_quitting(false);
         }
         NSApplication::sharedApplication(self.mtm()).replyToApplicationShouldTerminate(quit);
+    }
+
+    pub fn ask_to_restart(&self) {
+        self.ivars().asks_to_restart.set(true);
     }
 
     /// Quits for the new version, which starts by itself. If somebody goes on with a
@@ -2241,25 +2283,42 @@ impl App {
 
     /// Empties the history, keeping what is pinned.
     pub fn clear(&self) {
+        let begun = self.begin_clearing(true);
+        self.erase();
+        if let Err(why) = begun {
+            self.alert(&not_cleared(self.mtm(), &why));
+        }
+    }
+
+    fn begin_clearing(&self, manual: bool) -> Result<(), String> {
         // Those that were pinned would stay.
         self.finish_deleting();
         self.ivars().queue.stop();
         self.end_notification();
         self.stop_reading(|r| !r.asks);
         self.ivars().imports.stop();
-        // It can fail for the damaged files alone.
-        let started = self.store().start_clearing();
+        let no_wait = || check("cannot limit the wait for the history", self.store().wait_for_writer(false));
+        let started = if manual {
+            self.store().start_clearing()
+        } else {
+            // A pending deletion may already have waited for a writer.
+            if self.troubles().has(Trouble::Erasing) {
+                no_wait();
+            }
+            let started = self.store().clear_on_quit();
+            no_wait();
+            started
+        };
         // If the first step works, the others will.
         let first = self.store().clear_some();
-        if first.is_err() {
+        if manual && first.is_err() {
             check("cannot stop clearing the history", self.store().stop_clearing());
         }
         self.remove_dragged(|_| true);
-        self.erase();
-        if let Err(why) = started.and(first.map(drop)) {
+        started.and(first.map(drop)).map_err(|why| {
             eprintln!("copylatch: cannot clear the history: {why}");
-            self.alert(&not_cleared(self.mtm(), &why.to_string()));
-        }
+            why.to_string()
+        })
     }
 
     /// Pins the clips, or unpins them if they all are.
@@ -2812,6 +2871,11 @@ impl App {
         }
     }
 
+    /// Once the app has moved, only the uninstall question counts, even if cleanup fails.
+    pub fn set_uninstalling(&self, active: bool) {
+        self.ivars().uninstalling.set(active);
+    }
+
     /// Closes the history and deletes what is not to be kept, just before quitting
     /// for good. From here on nothing is written to the disk.
     pub fn erase_data(&self, keep: Keep) -> Result<(), String> {
@@ -2821,6 +2885,10 @@ impl App {
         self.finish_deleting();
         self.finish_erasing();
         check("cannot forget the hidden clips", self.store().forget_hidden());
+        #[cfg(feature = "self-test")]
+        if crate::selftest::FAIL_SWAP.take() {
+            return Err("cannot open the temporary history".into());
+        }
         let nowhere = Store::in_memory().map_err(|e| e.to_string())?;
         self.ivars().store.replace(nowhere).remove(&self.ivars().dir, keep)
     }

@@ -32,7 +32,7 @@ use editing::{dates, editing, in_the_search, leaving, naming, writing};
 use footer::answering;
 use helpers::{GIVER, Hand, by_hand, give};
 pub use helpers::{copy, drawing, press, spin, wait};
-use history::{being_alone, clearing, failing, importing, old_name, recovering};
+use history::{being_alone, clearing, failing, importing, old_name, quitting, recovering};
 use look::{aligning, buttons, colors, contrasts, looks, marking, recoloring};
 use memory::{measure, measure_import, measure_large, measure_reading, measure_sharp, share_menu};
 use objc2::rc::Retained;
@@ -143,6 +143,8 @@ thread_local! {
     static IN_USE: Cell<bool> = const { Cell::new(false) };
     /// How many of the next things put on the pasteboard are refused.
     static REFUSES: Cell<u32> = const { Cell::new(0) };
+    pub static EXIT_PROCESS: Cell<bool> = const { Cell::new(false) };
+    pub static FAIL_SWAP: Cell<bool> = const { Cell::new(false) };
     static QUIT: Cell<bool> = const { Cell::new(false) };
     /// The process in front, as far as pasting is concerned. The real one is up to whoever
     /// is using this Mac.
@@ -448,6 +450,15 @@ pub fn run(mtm: MainThreadMarker) {
     // A name of its own: "unique" names collide when tests run in parallel.
     let board = NSPasteboard::pasteboardWithName(&NSString::from_str(&name));
     let given = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
+    if let Some(folder) = given("--quit-test") {
+        assert!(is_hidden() && folder.starts_with("copylatch-self-test-") && !folder.contains('/'));
+        let private = std::env::temp_dir().join(folder);
+        leftovers::make(&private);
+        App::start(mtm, private, board.clone(), false).unwrap();
+        EXIT_PROCESS.set(true);
+        app().observe_quit();
+        history::exit_process(mtm, &board, has("--restart"));
+    }
     // The last word, unless it belongs to the one before.
     let shots =
         args.last().filter(|_| !["--only", "--from", "--until", "--again"].iter().any(|f| given(f) == args.last()));
@@ -558,7 +569,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("exploring", &|| exploring(mtm, &board)),
             ("telling", &|| telling(mtm, &board)),
             ("names", &|| names(mtm, &board)),
-            ("settings_pages", &|| settings_pages(mtm)),
+            ("settings_pages", &|| settings_pages(mtm, &board)),
             ("screenshots", &|| shots.iter().for_each(|dir| screenshots(mtm, &board, dir))),
             ("giving_back", &|| giving_back(mtm)),
             ("being_alone", &|| being_alone(mtm, &dir)),
@@ -566,6 +577,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("tidying", &|| leftovers::tidying(&dir)),
             ("limits", &speed::limiting),
             ("clearing", &|| clearing(mtm, &board, &dir)),
+            ("quitting", &|| quitting(mtm, &board, &dir)),
             ("recovering", &|| recovering(mtm, &board, &dir)),
             // The last one: it takes the history away.
             ("uninstalling", &|| uninstalling(mtm, &board, &dir)),

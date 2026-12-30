@@ -125,11 +125,12 @@ enum Field {
     Files,
     ReadImages,
     Secrets,
+    ClearOnQuit,
     Updates,
 }
 
 impl Field {
-    const ALL: [Field; 22] = [
+    const ALL: [Field; 23] = [
         Field::Language,
         Field::Position,
         Field::Paste,
@@ -151,6 +152,7 @@ impl Field {
         Field::Files,
         Field::ReadImages,
         Field::Secrets,
+        Field::ClearOnQuit,
         Field::Updates,
     ];
 }
@@ -352,6 +354,7 @@ pub struct Ivars {
     paste_status: Retained<NSStackView>,
     /// Which sound to play, enabled only when there is one to play.
     sounds: OnceCell<Retained<NSPopUpButton>>,
+    clear_on_quit: OnceCell<Retained<NSButton>>,
     notify: OnceCell<Retained<NSButton>>,
     /// Note and button, shown when macOS does not allow notifications.
     not_notified: OnceCell<Retained<NSStackView>>,
@@ -522,6 +525,7 @@ impl Prefs {
             hint: NSTextField::wrappingLabelWithString(ns_string!(""), mtm),
             paste_status: NSStackView::new(mtm),
             sounds: OnceCell::new(),
+            clear_on_quit: OnceCell::new(),
             notify: OnceCell::new(),
             not_notified: OnceCell::new(),
             apps: RefCell::default(),
@@ -576,6 +580,9 @@ impl Prefs {
             v.usage.setStringValue(&NSString::from_str(&s));
         }
         let s = app().settings();
+        if let Some(b) = v.clear_on_quit.get() {
+            b.setState(if s.clear_on_quit { NSControlStateValueOn } else { NSControlStateValueOff });
+        }
         if let Some(places) = v.places.get() {
             if s.panel.spot.is_some() {
                 v.spot.set(s.panel.spot);
@@ -873,6 +880,9 @@ impl Prefs {
             b.setAccessibilityLabel(Some(&NSString::from_str(&named(tr().also_save, name))));
         }
         let clear = self.button(tr().clear_history, sel!(clear:));
+        let on_quit = self.checkbox(Field::ClearOnQuit, tr().clear_on_quit, s.clear_on_quit);
+        let _ = self.ivars().clear_on_quit.set(on_quit.clone());
+        let on_quit = self.column(&[&on_quit, &self.note(tr().clear_on_quit_note)]);
         let note = self.note(tr().limits_note);
         let text = days(Field::TextDays, s.text_days);
         let (pictures, others) = (days(Field::ImageDays, s.image_days), days(Field::FileDays, s.file_days));
@@ -888,7 +898,7 @@ impl Prefs {
                 (tr().use_at_most, &space),
                 ("", &note),
             ],
-            &[(tr().in_use, &self.ivars().usage), ("", &clear)],
+            &[(tr().in_use, &self.ivars().usage), ("", &clear), ("", &on_quit)],
             &maccy,
         ];
         let page = self.page(&groups[..if maccy::is_there() { 4 } else { 3 }]);
@@ -1121,6 +1131,7 @@ impl Prefs {
             Field::Files => s.save_files = on,
             Field::ReadImages => s.read_images = on,
             Field::Secrets => s.hide_secrets = on,
+            Field::ClearOnQuit => s.clear_on_quit = on,
             Field::Updates => s.check_updates = on,
         }
         let heard = matches!(field, Field::Sound | Field::SoundName) && s.sound;

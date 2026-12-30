@@ -93,6 +93,8 @@ pub struct Store {
     /// Whether what was deleted may still be in the log, because somebody was reading,
     /// now or in the last run.
     pub(crate) log_left: Cell<bool>,
+    /// Cutoff and origin to restore if the first step of a manual clear fails.
+    pub(crate) previous_clear: Cell<Option<(i64, bool)>>,
     /// The last clip of those being cleared, or 0.
     pub(crate) clearing: Cell<i64>,
     /// The large clip that is being overwritten, or 0.
@@ -261,7 +263,13 @@ impl Store {
         let found = remove_with_log(&partial).and_then(|()| {
             let mut new = Store::open(&partial)?;
             let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now)? };
-            settings.map_or(Ok(()), |s| new.save_settings(s))?;
+            // Neither a stale backup nor a damaged history may turn on automatic deletion alone.
+            if let Some(mut copy) = settings.cloned() {
+                copy.clear_on_quit &= new.settings()?.clear_on_quit;
+                new.save_settings(&copy)?;
+            } else {
+                new.db.execute("DELETE FROM settings WHERE key = 'clear_on_quit'", [])?;
+            }
             // All of it in one file, which can be moved.
             new.empty_log_left()?;
             new.db.close().map_err(|(_, e)| e)?;
@@ -320,6 +328,7 @@ impl Store {
         let store = Store {
             db,
             log_left: Cell::new(true),
+            previous_clear: Cell::default(),
             clearing: Cell::default(),
             leaving: Cell::default(),
             wiped: Cell::default(),
@@ -925,6 +934,11 @@ impl Store {
         Ok(())
     }
 
+    /// After one wait for another writer, the rest of shutdown must not wait again.
+    pub fn wait_for_writer(&self, wait: bool) -> Result<()> {
+        self.db.busy_timeout(if wait { Duration::from_secs(5) } else { Duration::ZERO })
+    }
+
     /// Hands SQLite's caches back. Called when the panel closes.
     pub fn release_memory(&self) {
         self.db.flush_prepared_statement_cache();
@@ -938,9 +952,10 @@ impl Store {
         if !self.log_left.get() {
             return Ok(());
         }
+        let timeout: u32 = self.db.query_row("PRAGMA busy_timeout", [], |r| r.get(0))?;
         self.db.busy_timeout(Duration::ZERO)?;
         let busy = self.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0));
-        self.db.busy_timeout(Duration::from_secs(5))?;
+        self.db.busy_timeout(Duration::from_millis(timeout.into()))?;
         self.log_left.set(busy?);
         Ok(())
     }

@@ -240,6 +240,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Bewaar bestanden",
     use_at_most: "Maximale ruimte",
     limits_note: "Nieuwe limieten gelden na een paar minuten. Vastgemaakte onderdelen blijven altijd bewaard.",
+    clear_on_quit: "Wis geschiedenis bij stoppen",
+    clear_on_quit_note: "Ook bij uitloggen, herstarten en uitzetten, behalve als een update Copylatch herstart. Vastgemaakte onderdelen blijven bewaard. Een grote geschiedenis kan tot de volgende start op de schijf blijven staan.",
     in_use: "In gebruik",
     clips: |n, size| if n == 1 { format!("1 onderdeel, {size}") } else { format!("{n} onderdelen, {size}") },
     one_day: "1 dag",

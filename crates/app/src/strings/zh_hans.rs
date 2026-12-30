@@ -238,6 +238,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "文件保留",
     use_at_most: "最多占用",
     limits_note: "新的限制会在几分钟后生效。置顶的项目始终保留。",
+    clear_on_quit: "退出时清除历史记录",
+    clear_on_quit_note: "注销、重新启动或关机时也会清除，但更新导致 Copylatch 重新启动时除外。置顶的项目会保留。较大的历史记录可能会在磁盘上保留到下次启动。",
     in_use: "已占用",
     clips: |n, size| format!("{n} 个项目，{size}"),
     one_day: "1 天",

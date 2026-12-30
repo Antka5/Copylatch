@@ -316,6 +316,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Keep files for",
     use_at_most: "Maximum space",
     limits_note: "New limits apply after a few minutes. Pinned clips are always kept.",
+    clear_on_quit: "Clear the history when quitting",
+    clear_on_quit_note: "Also when you log out, restart or shut down, but not when an update restarts Copylatch. Pinned clips are kept. A large history may stay on disk until the next launch.",
     in_use: "In use",
     clips: |n, size| if n == 1 { format!("1 clip, {size}") } else { format!("{n} clips, {size}") },
     one_day: "1 day",

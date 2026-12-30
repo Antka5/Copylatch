@@ -2,7 +2,7 @@
 
 use super::helpers::{
     clips, copy, delete_all, drawing, edge_width, find, items, keyboard, painting, pause, press, press_in, says, spin,
-    wait,
+    titles, wait,
 };
 use super::{FAILED, SUMS};
 use crate::app::app;
@@ -595,7 +595,8 @@ pub(super) fn commands(mtm: MainThreadMarker, board: &NSPasteboard) {
 
 // MARK: Settings
 
-pub(super) fn settings_pages(mtm: MainThreadMarker) {
+pub(super) fn settings_pages(mtm: MainThreadMarker, board: &NSPasteboard) {
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"presente")]]);
     let gone = "com.example.gone";
     let mut ignored = Settings::default().ignored_apps;
     ignored.push(gone.into());
@@ -608,7 +609,7 @@ pub(super) fn settings_pages(mtm: MainThreadMarker) {
     let groups: [(&str, &[f64]); 5] = [
         (tr().general, &[0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().appearance, &[0.0, 0.0, 12.0, 0.0]),
-        (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0]),
+        (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().privacy, &[0.0, 0.0, 0.0, 12.0]),
         (tr().about, &[]),
     ];
@@ -616,6 +617,20 @@ pub(super) fn settings_pages(mtm: MainThreadMarker) {
     for (tab, (name, group)) in groups.into_iter().enumerate() {
         prefs.select_tab(tab as isize);
         spin(mtm, 0.4);
+        if name == tr().history {
+            let b =
+                find::<NSButton>(&page()).into_iter().find(|b| b.title().to_string() == tr().clear_on_quit).unwrap();
+
+            // SAFETY: a click with no sender is allowed.
+            unsafe { b.performClick(None) };
+            check!(
+                "enabling clear on quit leaves the history alone",
+                app().settings().clear_on_quit && titles("presente") == ["presente"]
+            );
+            // SAFETY: as above.
+            unsafe { b.performClick(None) };
+            check!("it can be turned off again", !app().settings().clear_on_quit);
+        }
         titled &= window.title().to_string() == name;
         let widths: Vec<f64> = find::<NSPopUpButton>(&page())
             .iter()

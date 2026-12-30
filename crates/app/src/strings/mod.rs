@@ -241,6 +241,8 @@ pub struct Strings {
     pub keep_files: &'static str,
     pub use_at_most: &'static str,
     pub limits_note: &'static str,
+    pub clear_on_quit: &'static str,
+    pub clear_on_quit_note: &'static str,
     pub in_use: &'static str,
     pub clips: fn(u64, &str) -> String,
     pub one_day: &'static str,

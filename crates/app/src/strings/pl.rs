@@ -248,6 +248,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Przechowuj pliki",
     use_at_most: "Maks. miejsce",
     limits_note: "Nowe limity działają po kilku minutach. Przypięte elementy są zawsze zachowywane.",
+    clear_on_quit: "Wymaż historię przy zamykaniu",
+    clear_on_quit_note: "Także przy wylogowaniu, ponownym uruchomieniu i wyłączeniu Maca, chyba że aktualizacja uruchamia Copylatch ponownie. Przypięte elementy zostają. Duża historia może pozostać na dysku do następnego uruchomienia.",
     in_use: "W użyciu",
     clips: |n, size| format!("{n} {}, {size}", plural(n, "element", "elementy", "elementów")),
     one_day: "1 dzień",

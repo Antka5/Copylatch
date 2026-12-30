@@ -2,7 +2,7 @@
 
 use super::helpers::{
     Item, answer_setting, clips, copy, delete_all, drawing, edge, filters, find, increase_contrast, list, marks,
-    name_field, painted, press, says, spin, wait, write,
+    name_field, painted, press, press_in, says, spin, wait, write,
 };
 use super::{FAILED, HOLD_THUMBS, NO_THUMBS, THUMBS};
 use crate::app::app;
@@ -32,6 +32,91 @@ pub(super) fn opening(mtm: MainThreadMarker, board: &NSPasteboard) {
     parts_of_a_row(mtm, board);
     app().close_panel();
     app().apply(Settings::default());
+}
+
+pub(super) fn reopening(mtm: MainThreadMarker) {
+    use objc2::runtime::NSObjectProtocol;
+    let ns = NSApplication::sharedApplication(mtm);
+    let delegate = ns.delegate().expect("the application delegate");
+    check!(
+        "the delegate handles reopening",
+        delegate.respondsToSelector(sel!(applicationShouldHandleReopen:hasVisibleWindows:))
+    );
+
+    app().close_panel();
+    app().come_back(true);
+    check!("opening at login leaves the desktop alone", app().with_panel(|_| ()).is_none() && app().prefs().is_none());
+    app().come_back(false);
+    let first = app().with_panel(|p| p.windows().0);
+    check!("opening the running app shows the panel", first.is_some());
+    app().come_back(false);
+    check!("opening again keeps the same panel", first == app().with_panel(|p| p.windows().0));
+    app().close_panel();
+
+    app().new_text();
+    let editor = app().editors().into_iter().find(|e| !e.is_closed()).expect("the editor");
+    let gave_back = std::cell::Cell::new(false);
+    app().come_back_with(false, || gave_back.set(true));
+    check!("opening the panel leaves the editor open", {
+        !editor.is_closed() && !gave_back.get() && app().with_panel(|_| ()).is_some()
+    });
+    app().close_panel();
+    editor.text().setString(&NSString::from_str("A changed draft"));
+    editor.window().performClose(None);
+    check!("closing the changed editor asks what to do", editor.asks());
+    for refused in [false, true] {
+        let gave_back = std::cell::Cell::new(false);
+        app().set_shortcut_refused(refused);
+        super::KEYBOARD_REQUEST.set(0);
+        app().come_back_with(false, || gave_back.set(true));
+        let target = super::KEYBOARD_REQUEST.get();
+        let has_keyboard = target == editor.window().windowNumber();
+        check!("reopening routes the keyboard to the unanswered question", {
+            has_keyboard && !gave_back.get() && app().prefs().is_none() && app().with_panel(|_| ()).is_none()
+        });
+        if has_keyboard {
+            press_in(mtm, editor.window(), 36, "\r", NSEventModifierFlags::empty());
+        }
+        check!("Return keeps the draft open", {
+            !editor.asks() && !editor.is_closed() && editor.text().string().to_string() == "A changed draft"
+        });
+        app().close_panel();
+        if let Some(prefs) = app().prefs() {
+            prefs.window().close();
+        }
+        editor.ask(true);
+    }
+    app().set_shortcut_refused(false);
+    editor.window().close();
+    let gave_back = std::cell::Cell::new(false);
+    check!("the closed editor has not been reaped yet", app().editors().iter().any(|e| e.is_closed()));
+    app().come_back_with(false, || gave_back.set(true));
+    check!("reopening returns the keyboard before reaping a closed editor", gave_back.get());
+    app().close_panel();
+
+    let page = app().settings_page().get();
+    app().open_settings();
+    let prefs = app().prefs().expect("settings");
+    prefs.select_tab(3);
+    check!("Privacy was the last settings page", app().settings_page().get() == 3);
+    prefs.window().close();
+    app().set_shortcut_refused(true);
+    app().come_back(true);
+    check!("a refused shortcut opens nothing at login", app().prefs().is_none() && app().with_panel(|_| ()).is_none());
+    app().come_back(false);
+    let prefs = app().prefs().expect("settings for the refused shortcut");
+    let window = prefs.window();
+    let tr = crate::strings::tr();
+    check!("the refused shortcut is explained on General", {
+        app().with_panel(|_| ()).is_none()
+            && window.title().to_string() == tr.general
+            && find::<NSTextField>(&window.contentView().expect("settings contents"))
+                .iter()
+                .any(|f| f.stringValue().to_string() == tr.shortcut_taken && !f.isHidden())
+    });
+    app().set_shortcut_refused(false);
+    window.close();
+    app().settings_page().set(page);
 }
 
 /// The narrowest panel and its filters are measured once for the same texts.

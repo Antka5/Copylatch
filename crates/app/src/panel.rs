@@ -652,6 +652,7 @@ pub struct Ivars {
     /// The rows go to their places at once: the hand is already there, or a key repeats
     /// faster than they would get there.
     at_once: Cell<bool>,
+    reconciling_arrival: Cell<bool>,
     opening: Opening,
     /// Without the changes of the user.
     usual_size: Cell<NSSize>,
@@ -774,6 +775,10 @@ define_class!(
 
         #[unsafe(method(tableViewSelectionDidChange:))]
         fn selection_changed(&self, _: &NSNotification) {
+            // Moving rows can report a selection change before the selected clip is restored.
+            if self.ivars().reconciling_arrival.get() {
+                return;
+            }
             self.hide_again();
             // With clips chosen one by one `set_chosen` does it, also when the rows stay the same.
             if self.ivars().chosen.borrow().is_empty() {
@@ -1256,6 +1261,7 @@ impl Panel {
             in_hand: Cell::new(None),
             landing_on: Cell::default(),
             at_once: Cell::new(false),
+            reconciling_arrival: Cell::new(false),
             // For the self-tests, a corner of the main screen.
             opening: Opening {
                 mouse: if app().live() { NSEvent::mouseLocation() } else { NSPoint::ZERO },
@@ -1802,6 +1808,13 @@ impl Panel {
     /// Reads the history again, keeping the selection where it was, if any. While a
     /// name is being written it waits: the field is in one of the rows.
     pub fn change(&self, why: Change) {
+        let arrival = &self.ivars().reconciling_arrival;
+        let before = arrival.replace(matches!(why, Change::Arrived(_)));
+        self.change_rows(why);
+        arrival.set(before);
+    }
+
+    fn change_rows(&self, why: Change) {
         let v = self.ivars();
         if v.naming.borrow().is_some() {
             return;
@@ -1841,6 +1854,16 @@ impl Panel {
         };
         let next = id.and_then(|id| self.row_of(id).or_else(near)).or((on_title && is_folded).then_some(0));
         self.move_rows(before, why, id, next.as_slice());
+        #[cfg(feature = "self-test")]
+        if matches!(why, Change::Arrived(_)) && crate::selftest::ARRIVAL_SELECTION_NOTICE.replace(false) {
+            // SAFETY: this is the table's usual selection notification, on the main thread.
+            unsafe {
+                objc2_foundation::NSNotificationCenter::defaultCenter().postNotificationName_object(
+                    objc2_app_kit::NSTableViewSelectionDidChangeNotification,
+                    Some(&*v.table),
+                );
+            }
+        }
         let Some(row) = next else {
             v.revealed.set(revealed);
             self.hide_again();
@@ -1860,7 +1883,8 @@ impl Panel {
         v.found.set(found);
         // It is the same clip, but there may be something else to say about it.
         let as_before = self.is_as_before(id, revealed, why);
-        if why != Change::Any && !as_before && self.selected() == id {
+        // An arrival handles its final selection here, including when its old clip went away.
+        if why != Change::Any && !as_before && (matches!(why, Change::Arrived(_)) || self.selected() == id) {
             self.schedule_preview(0.0);
         }
     }

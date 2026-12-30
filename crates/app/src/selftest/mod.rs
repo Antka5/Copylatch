@@ -43,7 +43,7 @@ use objc2_app_kit::{
     NSWindow, NSWindowDidBecomeKeyNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
-use opening::opening;
+use opening::{opening, reopening};
 use pasting::{aiming, in_turn, sharing};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
@@ -97,6 +97,12 @@ pub static LATER: AtomicI64 = AtomicI64::new(0);
 pub static WORK: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 type OnFlush = Box<dyn Fn(&Path) -> Option<i32>>;
+
+thread_local! {
+    pub static ARRIVAL_SELECTION_NOTICE: Cell<bool> = const { Cell::new(false) };
+    /// The last window presented with a request for the keyboard.
+    pub static KEYBOARD_REQUEST: Cell<isize> = const { Cell::new(0) };
+}
 
 thread_local! {
     /// What happens right before the installed app is replaced, once.
@@ -565,6 +571,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("folding", &|| folding(mtm, &board, shots.as_deref())),
             ("typing", &|| by_hand(|| typing(mtm, &board, &dir))),
             ("opening", &|| opening(mtm, &board)),
+            ("reopening", &|| reopening(mtm)),
             ("gliding", &|| gliding(mtm, &board)),
             ("arriving", &|| arriving(mtm, &board, &dir)),
             ("moving", &|| moving(mtm, &dir)),

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.1
+
+- Copies from private windows stay out, when the browser and macOS say so.
+- Opening Copylatch again shows the panel, for when you cannot find its icon.
+
+### Details
+
+- Firefox marks what you copy in a private window, Safari and Chrome only sometimes. A page's own Copy button in Safari can still put a text in the history.
+- If a changed text is waiting for your answer, opening Copylatch again shows that window.
+- The open preview is no longer drawn again when you copy something else.
+
 ## 0.10.0
 
 - Collect what you copy, then paste it in order: each ⌘V gives the next one.

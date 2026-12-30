@@ -566,23 +566,35 @@ pub(super) fn commands(mtm: MainThreadMarker, board: &NSPasteboard) {
         find::<NSButton>(&side).iter().map(|b| (b.title().to_string(), tip(b))).collect::<Vec<_>>()
     };
     let never = item(&(t.never_save_from)("Safari"), "");
-    let rest = |keys: &[(String, String)]| [keys, &[never.clone(), item(t.delete, "⌘\u{8}")]].concat();
+    let rest = |keys: &[(String, String)], use_up| {
+        [keys, &[never.clone(), item(use_up, ""), item(t.delete, "⌘\u{8}")]].concat()
+    };
     let (edit, pin, rename) = (item(t.edit, "⌘e"), item(t.pin, "⌘p"), item(t.rename, "⌘r"));
     let share = item(t.share, "");
     check!("the menu of a clip says its keys, and copying is always the same one", {
         let copies = [item(t.copy, "⌘c"), item(t.copy_plain, "⇧\r")];
-        menu(3) == rest(&[&copies[..], &[edit.clone(), pin.clone(), rename.clone(), share.clone()]].concat())
+        menu(3)
+            == rest(
+                &[&copies[..], &[edit.clone(), pin.clone(), rename.clone(), share.clone()]].concat(),
+                t.copy_and_delete,
+            )
     });
     check!("so do the buttons of the preview", {
         tips() == [item(t.pin, "⌘P"), item(t.edit, "⌘E"), item(t.copy_plain, "⇧↩")]
     });
     let real = [item(t.copy, "⌘c"), pin.clone(), rename.clone(), item(t.save_image, "⌘s"), item(t.open_page, "⌘o")];
-    check!("a picture has others", menu(4) == rest(&[&real[..], std::slice::from_ref(&share)].concat()));
+    check!(
+        "a picture has others",
+        menu(4) == rest(&[&real[..], std::slice::from_ref(&share)].concat(), t.copy_and_delete)
+    );
     check!("in the preview too", { tips() == [item(t.pin, "⌘P"), item(t.save, "⌘S"), item(t.open_page, "⌘O")] });
     app().apply(Settings { paste_directly: true, ..app().settings() });
     // Not the real key: with the menu open it would paste, whatever item one had gone to.
     let pastes = [item(t.paste, "↩"), item(t.paste_plain, "⇧\r"), item(t.copy, "⌘c")];
-    check!("return is only next to Paste", menu(3) == rest(&[&pastes[..], &[edit, pin, rename, share]].concat()));
+    check!(
+        "return is only next to Paste",
+        menu(3) == rest(&[&pastes[..], &[edit, pin, rename, share]].concat(), t.paste_and_delete)
+    );
     let icons = |menu: &NSMenu| {
         let real: Vec<_> = menu.itemArray().iter().filter(|i| i.action().is_some()).collect();
         (real.iter().filter(|i| i.image().is_some()).count(), real.len())

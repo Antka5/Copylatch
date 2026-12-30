@@ -225,7 +225,9 @@ pub(super) fn choosing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     click("ricco", command);
     let menu = app().with_panel(|p| p.menu_of_chosen());
     let same = |a: Option<Vec<String>>, b: &[&str]| a.is_some_and(|a| a == b);
-    check!("the menu is for all of them", same(menu, &[tr().copy, tr().one_by_one, tr().pin, &(tr().delete_clips)(3)]));
+    check!("the menu is for all of them", {
+        same(menu, &[tr().copy, tr().copy_joined, tr().one_by_one, tr().save_joined, tr().pin, &(tr().delete_clips)(3)])
+    });
 
     let (changes, pastes) = (board.changeCount(), app().times_pasted());
     enter(none);
@@ -700,8 +702,9 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     app().use_clips(&[find_id("due")], false, true);
     app().erase_if_due(std::time::Instant::now());
     check!("it does not try while a paste is on its way", there("uno"));
+    let pressed = wait(mtm, &|| !app().is_pasting());
     app().erase_if_due(std::time::Instant::now() + std::time::Duration::from_secs(1));
-    check!("but right after", !there("uno"));
+    check!("but right after", pressed && !there("uno"));
     // Changed in its own window, which stays open when the panel closes.
     for written in [false, true] {
         start();
@@ -971,15 +974,18 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
         menu.itemArray().iter().map(line).collect::<Vec<_>>()
     };
     let never = (tr().never_save_from)("Notes");
-    check!("never save stays away from delete", menu().ends_with(&[never.clone(), "-".into(), tr().delete.into()]));
+    let delete_items = ["-".into(), tr().copy_and_delete.into(), tr().delete.into()];
+    check!("never save stays away from delete", {
+        menu().ends_with(&[std::slice::from_ref(&never), &delete_items].concat())
+    });
     app().with_panel(|p| p.point_at_row(1));
     app().never_save_from("com.apple.Notes", "Notes");
     check!("the footer says that too", says() == (tr().did_ignore)("Notes") && button().is_some());
     check!("and the menu does not offer it again", {
         let menu = menu();
         !menu.contains(&never)
-            && menu.ends_with(&["-".into(), tr().delete.into()])
-            && !menu.ends_with(&["-".into(), "-".into(), tr().delete.into()])
+            && menu.ends_with(&delete_items)
+            && !menu.ends_with(&[&["-".into()][..], &delete_items].concat())
     });
     undo();
     check!("until it is undone", menu().contains(&never));

@@ -22,8 +22,9 @@ use copylatch_core::{
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{
-    NSAlert, NSAppearance, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSButton, NSEventModifierFlags,
-    NSGridView, NSPasteboard, NSTextField, NSView, NSWindow, NSWindowStyleMask,
+    NSAlert, NSAppearance, NSApplication, NSBackingStoreType, NSBitmapImageFileType, NSButton, NSColor,
+    NSEventModifierFlags, NSFont, NSGridView, NSImageView, NSMenu, NSPasteboard, NSTextField, NSView, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSString, ns_string};
 use std::collections::HashSet;
@@ -77,6 +78,72 @@ fn columns(window: &NSWindow) -> Vec<[f64; 3]> {
         [f.origin.x, f.origin.x + f.size.width]
     };
     (0..grid.numberOfRows()).map(|row| [sides(0, row)[1], sides(1, row)[0], sides(1, row)[1]]).collect()
+}
+
+/// Draws the real menu items in a hidden window. Native menu tracking takes the keyboard.
+fn shown_menus(mtm: MainThreadMarker, menus: &[&NSMenu]) -> Retained<NSWindow> {
+    use crate::views::rect;
+    let font = NSFont::menuFontOfSize(0.0);
+    let columns: Vec<_> = menus
+        .iter()
+        .map(|menu| {
+            let rows: Vec<_> = menu
+                .itemArray()
+                .iter()
+                .map(|item| {
+                    let title = NSTextField::labelWithString(&item.title(), mtm);
+                    title.setFont(Some(&font));
+                    (item, title)
+                })
+                .collect();
+            let width = rows
+                .iter()
+                .map(|(_, title)| title.intrinsicContentSize().width + 66.0)
+                .fold(0.0, f64::max)
+                .max(menu.size().width);
+            let height = 16.0 + rows.len() as f64 * 24.0;
+            (rows, width, height)
+        })
+        .collect();
+    let width = columns.iter().map(|(_, w, _)| w + 12.0).sum::<f64>() + 12.0;
+    let height = columns.iter().map(|(_, _, h)| *h).fold(0.0, f64::max) + 24.0;
+    // SAFETY: this window is retained until its screenshot is taken.
+    let window = unsafe {
+        let w = NSWindow::initWithContentRect_styleMask_backing_defer(
+            NSWindow::alloc(mtm),
+            rect(0.0, 0.0, width, height),
+            NSWindowStyleMask::Borderless,
+            NSBackingStoreType::Buffered,
+            false,
+        );
+        w.setReleasedWhenClosed(false);
+        w
+    };
+    let page = window.contentView().expect("menu screenshot contents");
+    let mut left = 12.0;
+    for (rows, width, _) in columns {
+        for (n, (item, title)) in rows.into_iter().enumerate() {
+            let y = height - 46.0 - n as f64 * 24.0;
+            if item.isSeparatorItem() {
+                continue;
+            }
+            if let Some(icon) = item.image() {
+                let view = NSImageView::imageViewWithImage(&icon, mtm);
+                view.setFrame(rect(left + 3.0, y + 3.0, 16.0, 16.0));
+                page.addSubview(&view);
+            }
+            title.setFrame(rect(left + 24.0, y, width - 58.0, 22.0));
+            page.addSubview(&title);
+            if item.hasSubmenu() {
+                let arrow = crate::views::label(mtm, "›", 16.0, &NSColor::secondaryLabelColor());
+                arrow.setFrame(rect(left + width - 22.0, y, 18.0, 22.0));
+                page.addSubview(&arrow);
+            }
+        }
+        left += width + 12.0;
+    }
+    crate::app::present(&window, false);
+    window
 }
 
 /// Opens every window in every language. With `dir` it also saves them.
@@ -178,6 +245,25 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
                     find::<NSButton>(&preview.contentView().expect("contents")).len() == 3
                 );
                 look(&[main, preview], name);
+            }
+        }
+        if dir.is_some() {
+            let (all, single) = app()
+                .with_panel(|p| {
+                    let all = p.chosen_menu();
+                    if let Some(id) = p.chosen().first().copied() {
+                        p.select_clip(id);
+                    }
+                    (all, p.chosen_menu())
+                })
+                .expect("the panel is open");
+            if let Some(sub) = all.itemArray().iter().find_map(|item| item.submenu()) {
+                let window = shown_menus(mtm, &[&all, &sub, &single]);
+                spin(mtm, 0.05);
+                look(std::slice::from_ref(&window), "clip-menu-layout");
+                window.close();
+            } else {
+                check!(format!("{} has the separator submenu", l.name()), false);
             }
         }
         app().with_panel(|p| {

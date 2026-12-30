@@ -2,19 +2,22 @@
 
 use super::helpers::{
     Item, copy, find, items, key_event, look_at_board, meddle, newest, painting, press, spin, titles, unpin_all, wait,
+    write_items,
 };
 use super::{FAILED, FRONT, HELPER, PRESSED, QUIT, REFUSES, REHEARSAL};
 use crate::app::app;
 use crate::share::Contents;
 use crate::strings::tr;
 use crate::system;
-use copylatch_core::{PanelPosition, Query, Settings, uti};
-use objc2::MainThreadMarker;
+use copylatch_core::{Capture, Kind, PanelPosition, Query, Representation, Settings, uti};
 use objc2::rc::{Retained, autoreleasepool};
+use objc2::runtime::Sel;
+use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSPasteboard, NSPasteboardItem, NSWindow,
+    NSApplication, NSApplicationTerminateReply, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSMenu,
+    NSPasteboard, NSPasteboardItem, NSWindow,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{NSNotification, NSString, ns_string};
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -441,6 +444,362 @@ pub(super) fn in_turn(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     app().close_panel();
     spin(mtm, 0.05);
     app().apply(Settings::default());
+}
+
+fn menu_for(ids: &[i64]) -> Retained<NSMenu> {
+    app().open_panel(false);
+    app()
+        .with_panel(|p| {
+            p.bring_back(ids);
+            p.chosen_menu()
+        })
+        .expect("the panel is open")
+}
+
+fn perform(menu: &NSMenu, action: Sel) -> bool {
+    let Some(at) = menu.itemArray().iter().position(|i| i.action() == Some(action)) else { return false };
+    menu.performActionForItemAtIndex(at as isize);
+    true
+}
+
+/// Choices for a joined copy, and saving another clip without writing to the pasteboard.
+pub(super) fn joined(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    fn submenu(menu: &NSMenu) -> Option<Retained<NSMenu>> {
+        menu.itemArray().iter().find_map(|i| i.submenu())
+    }
+    app().clear();
+    app().apply(Settings { paste_directly: true, ..Settings::default() });
+    app().set_may_paste(false);
+    let text = |s: &str| {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+        app().on_pasteboard().expect("the text just copied")
+    };
+    let ids = [text("prima\r\n"), text("seconda\n")];
+    let read = || board.stringForType(&NSString::from_str(uti::TEXT)).map(|s| s.to_string()).unwrap_or_default();
+    let (pastes, count) = (app().times_pasted(), titles("").len());
+    let separators = submenu(&menu_for(&ids)).is_some_and(|s| s.numberOfItems() == 4);
+    check!("the chosen texts have four separator actions", separators);
+    check!("the chosen texts can be saved as one", {
+        menu_for(&ids).itemArray().iter().any(|i| i.action() == Some(sel!(saveJoined:)))
+    });
+    if !separators {
+        app().close_panel();
+        app().set_may_paste(true);
+        app().apply(Settings::default());
+        return;
+    }
+    for (n, expected) in
+        ["prima seconda\n", "prima, seconda\n", "prima\tseconda\n", "prima\n\nseconda\n"].iter().enumerate()
+    {
+        let sub = submenu(&menu_for(&ids)).expect("the separators");
+        sub.performActionForItemAtIndex(n as isize);
+        check!(format!("separator {n} copies without opening Settings"), {
+            read() == *expected
+                && app().times_pasted() == pastes
+                && app().prefs().is_none()
+                && titles("").len() == count
+        });
+    }
+    app().set_may_paste(true);
+    let sub = submenu(&menu_for(&ids)).expect("the separators");
+    sub.performActionForItemAtIndex(1);
+    check!("the paste choice asks to paste the same result", {
+        app().times_pasted() == pastes + 1 && read() == "prima, seconda\n" && wait(mtm, &|| !app().is_pasting())
+    });
+
+    let known = text("prima\r\nseconda\n");
+    let menu = menu_for(&ids);
+    app().fold_pinned(true);
+    app().with_panel(|p| p.type_text("unrelated search"));
+    app().pause_until(Settings::UNTIL_RESUMED);
+    let before = board.changeCount();
+    check!("saving pins the existing join, selects it, and does not copy", {
+        perform(&menu, sel!(saveJoined:))
+            && board.changeCount() == before
+            && titles("").len() == count + 1
+            && app().store().clip(known).ok().flatten().is_some_and(|c| c.pinned)
+            && app().with_panel(|p| p.selected()) == Some(Some(known))
+            && !app().folds_pinned()
+    });
+    app().pause_until(0);
+
+    let menu = menu_for(&ids);
+    let sub = submenu(&menu).expect("the separators");
+    app().delete(&ids[..1]);
+    let beeps = app().beeps();
+    sub.performActionForItemAtIndex(1);
+    check!(
+        "an old join menu never substitutes the surviving clip",
+        board.changeCount() == before && app().beeps() == beeps + 1
+    );
+    check!("an old save menu never pins the surviving clip", {
+        perform(&menu, sel!(saveJoined:))
+            && app().beeps() == beeps + 2
+            && app().store().clip(ids[1]).ok().flatten().is_some_and(|c| !c.pinned)
+    });
+    app().close_panel();
+    app().finish_deleting();
+
+    app().apply(Settings { hide_secrets: true, ..Settings::default() });
+    let head = "-----BEGIN PRIVATE KEY-----";
+    let body = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/\n-----END PRIVATE KEY-----";
+    let pieces = [text(head), text(body)];
+    let key = format!("{head}\n{body}");
+    let on_disk = |s: &str| {
+        let path = dir.join("history.sqlite");
+        [path.clone(), path.with_file_name("history.sqlite-wal")]
+            .iter()
+            .any(|p| std::fs::read(p).is_ok_and(|bytes| bytes.windows(s.len()).any(|part| part == s.as_bytes())))
+    };
+    let menu = menu_for(&pieces);
+    let beeps = app().beeps();
+    check!("the two ordinary clips cannot be saved as a key", {
+        perform(&menu, sel!(saveJoined:))
+            && app().beeps() == beeps + 1
+            && !on_disk(&key)
+            && app().with_panel(|p| p.footer_text()).as_deref() == Some(tr().joined_has_key)
+    });
+    let hidden = text(&key);
+    let menu = menu_for(&[ids[1], hidden]);
+    check!("a hidden input has no Save command", !perform(&menu, sel!(saveJoined:)) && !on_disk(&key));
+    // A caller may still have the action without the current menu's eligibility.
+    let saved = app().with_panel(|p| {
+        let args = crate::panel::numbers(&[ids[1], hidden]);
+        // SAFETY: the tested action takes one object, and the menu has already proved it exists.
+        let (): () = unsafe { msg_send![p, saveJoined: &*args] };
+    });
+    check!("the save action also refuses a hidden input directly", {
+        saved.is_some() && !app().save_joined(&[ids[1], hidden]) && !on_disk(&key)
+    });
+    let sub = submenu(&menu).expect("a hidden clip can still be joined for a copy");
+    let count = titles("").len();
+    sub.performActionForItemAtIndex(0);
+    check!("a joined hidden clip stays concealed outside the history", {
+        crate::pasteboard::types(board).iter().any(|t| t == "org.nspasteboard.ConcealedType")
+            && titles("").len() == count
+            && !on_disk(&key)
+    });
+    app().apply(Settings { hide_secrets: false, ..Settings::default() });
+    check!("joining and saving works when key hiding is off", {
+        perform(&menu_for(&pieces), sel!(saveJoined:)) && on_disk(&key)
+    });
+    let another = text("terza");
+    let wanted = [ids[1], another];
+    let menu = menu_for(&wanted);
+    meddle(dir, "CREATE TRIGGER refuse_join BEFORE INSERT ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
+    check!("a refused save keeps the selection and explains what happened", {
+        perform(&menu, sel!(saveJoined:))
+            && app().with_panel(|p| p.chosen()).as_deref() == Some(&wanted[..])
+            && app().with_panel(|p| p.footer_text()).as_deref() == Some(tr().text_not_saved)
+    });
+    meddle(dir, "DROP TRIGGER refuse_join");
+    let pictures = [1, 2].map(|seed| {
+        let png = painting(70, 50, seed, NSBitmapImageFileType::PNG);
+        copy(mtm, board, "Preview", &[&[(uti::PNG, &png)]]);
+        app().on_pasteboard().expect("the picture just copied")
+    });
+    let menu = menu_for(&pictures);
+    check!("pictures have no join commands and a direct save writes no drag files", {
+        submenu(&menu).is_none()
+            && !perform(&menu, sel!(saveJoined:))
+            && !app().save_joined(&pictures)
+            && std::fs::read_dir(dir.join("Drag")).into_iter().flatten().next().is_none()
+    });
+    app().apply(Settings::default());
+    unpin_all();
+    app().clear();
+}
+
+pub(super) fn using_up(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    unpin_all();
+    app().clear();
+    app().apply(Settings { paste_directly: true, ..Settings::default() });
+    app().set_may_paste(false);
+    let keep = |id| app().store().clip(id).ok().flatten().is_some();
+    let action = sel!(copyAndDelete:);
+    let format = [(uti::TEXT, &b"formatted"[..]), (uti::HTML, &b"<b>formatted</b>"[..])];
+    copy(mtm, board, "Notes", &[&format]);
+    let id = newest();
+    let menu = menu_for(&[id]);
+    let offered = menu.itemArray().iter().any(|item| item.action() == Some(action));
+    check!("an unpinned clip offers Copy and Delete", offered);
+    if !offered {
+        app().close_panel();
+        app().set_may_paste(true);
+        app().apply(Settings::default());
+        return;
+    }
+    let beeps = app().beeps();
+    REFUSES.set(1);
+    perform(&menu, action);
+    REFUSES.set(0);
+    check!("a refused write keeps the clip and the panel", {
+        keep(id) && app().with_panel(|_| ()).is_some() && app().beeps() == beeps + 1 && !app().deleted().contains(&id)
+    });
+    app().store().set_pinned(id, true).expect("pin it after making the menu");
+    let changes = board.changeCount();
+    perform(&menu, action);
+    check!("a pin given while the menu was open keeps the clip", {
+        keep(id) && board.changeCount() == changes && !perform(&menu_for(&[id]), action)
+    });
+    app().store().set_pinned(id, false).expect("unpin it");
+    let menu = menu_for(&[id]);
+    meddle(dir, "ALTER TABLE reps RENAME TO away");
+    perform(&menu, action);
+    meddle(dir, "ALTER TABLE away RENAME TO reps");
+    check!("an unreadable clip stays in the history", keep(id) && board.changeCount() == changes);
+
+    let file = dir.join("once.txt");
+    std::fs::write(&file, "keep this file").expect("sample file");
+    let url = format!("file://{}", file.display());
+    let png = painting(70, 50, 1, NSBitmapImageFileType::PNG);
+    let other = [(uti::FILE_URL, &b"file:///tmp/another-copylatch-file"[..])];
+    let hidden = [(uti::TEXT, &b"4539 1488 0343 6467"[..])];
+    let picture = [(uti::PNG, &png[..])];
+    let files = [(uti::FILE_URL, url.as_bytes())];
+    let snapshot = || -> Vec<Vec<(String, Vec<u8>)>> {
+        board
+            .pasteboardItems()
+            .into_iter()
+            .flat_map(|a| a.to_vec())
+            .map(|i| {
+                let mut types: Vec<_> =
+                    i.types().iter().filter_map(|t| Some((t.to_string(), i.dataForType(&t)?.to_vec()))).collect();
+                types.sort();
+                types
+            })
+            .collect()
+    };
+    app().apply(Settings { hide_secrets: true, ..Settings::default() });
+    for (name, reps) in [
+        ("formatted text", &[&format[..]][..]),
+        ("picture", &[&picture[..]]),
+        ("two files", &[&files[..], &other[..]]),
+        ("hidden clip", &[&hidden[..]]),
+    ] {
+        copy(mtm, board, "Notes", reps);
+        let id = newest();
+        assert!(app().use_clip(id, false, false));
+        let expected = snapshot();
+        let menu = menu_for(&[id]);
+        write_items(board, &[&[(uti::TEXT, b"unrelated pasteboard contents")]]);
+        let applied = perform(&menu, action);
+        let count = board.changeCount();
+        let gone = applied && app().deleted().contains(&id) && wait(mtm, &|| !keep(id));
+        let actual = snapshot();
+        check!(format!("Copy and Delete keeps every item of {name} on the pasteboard"), {
+            gone && !app().can_undo()
+                && board.changeCount() == count
+                && expected == actual
+                && expected == snapshot()
+                && (name != "hidden clip"
+                    || actual.iter().flatten().any(|(t, _)| t == "org.nspasteboard.ConcealedType"))
+        });
+    }
+    check!(
+        "only the file clip goes away",
+        std::fs::read_to_string(&file).as_deref().is_ok_and(|s| s == "keep this file")
+    );
+
+    app().apply(Settings { paste_directly: true, ..Settings::default() });
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"spoken action")]]);
+    let id = newest();
+    app().open_panel(false);
+    let offered = app().with_panel(|p| p.spoken_actions(id)).expect("the panel is open");
+    let use_up = offered.iter().find(|action| action.name().to_string() == tr().copy_and_delete);
+    write_items(board, &[&[(uti::TEXT, b"unrelated pasteboard contents")]]);
+    check!("VoiceOver uses and erases the clip it asked for without opening Settings", {
+        use_up.is_some_and(|action| {
+            // SAFETY: the block is alive as long as its action.
+            unsafe { &*action.handler() }.call(()).as_bool()
+        }) && wait(mtm, &|| !keep(id))
+            && app().prefs().is_none()
+            && board.stringForType(&NSString::from_str(uti::TEXT)).is_some_and(|s| s.to_string() == "spoken action")
+    });
+
+    app().set_may_paste(true);
+    let others: Vec<_> = (0..200)
+        .map(|n| {
+            let r = Representation { item: 0, uti: uti::TEXT.into(), data: format!("erase after pasting {n}").into() };
+            let c = Capture { reps: vec![r], ..Capture::default() };
+            app().store_mut().insert(&c, Kind::Text, None, system::now()).expect("stored").id
+        })
+        .collect();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"paste before erasing")]]);
+    let id = newest();
+    let menu = menu_for(&[id]);
+    app().delete(&others);
+    PRESSED.set(0);
+    let pasted = perform(&menu, sel!(pasteAndDelete:));
+    // Reopening while the old deletions still offer Undo runs their cleanup immediately.
+    app().open_panel(false);
+    let intact = keep(id) && others.iter().all(|id| keep(*id)) && PRESSED.get() == 0;
+    let sent = wait(mtm, &|| PRESSED.get() == 1) && keep(id);
+    app().close_panel();
+    check!("the synthetic paste is sent before the pending clips are erased", {
+        pasted && intact && sent && wait(mtm, &|| !keep(id) && others.iter().all(|id| !keep(*id)))
+    });
+
+    app().apply(Settings::default());
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"disk refuses the deletion")]]);
+    let id = newest();
+    let menu = menu_for(&[id]);
+    meddle(dir, "CREATE TRIGGER refuse_used BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
+    check!("a refused deletion stays out of the list and is reported", {
+        perform(&menu, action)
+            && wait(mtm, &|| app().troubles().has(crate::trouble::Trouble::Erasing))
+            && keep(id)
+            && app().deleted().contains(&id)
+            && titles("").is_empty()
+    });
+    meddle(dir, "DROP TRIGGER refuse_used");
+    app().set_erase_due();
+    app().erase_if_due(std::time::Instant::now());
+    check!(
+        "the erase retry removes the clip and clears the warning",
+        !keep(id) && !app().troubles().has(crate::trouble::Trouble::Erasing)
+    );
+
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"gone on quit")]]);
+    let id = newest();
+    let menu = menu_for(&[id]);
+    perform(&menu, action);
+    app().open_panel(false);
+    // SAFETY: no observer is given and the termination handler takes one notification argument.
+    let note = unsafe { NSNotification::notificationWithName_object(ns_string!("TestLeaving"), None) };
+    let (): () = unsafe { msg_send![app(), leaving: &*note] };
+    app().open_history_again();
+    check!("quitting with the panel open commits Copy and Delete", !keep(id));
+    app().close_panel();
+
+    app().apply(Settings { paste_directly: true, ..Settings::default() });
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"paste on quit")]]);
+    let id = newest();
+    let menu = menu_for(&[id]);
+    QUIT.set(false);
+    PRESSED.set(0);
+    let pasted = perform(&menu, sel!(pasteAndDelete:));
+    let ns = NSApplication::sharedApplication(mtm);
+    // SAFETY: this delegate method takes the application and returns its termination reply.
+    let reply: NSApplicationTerminateReply = unsafe { msg_send![app(), applicationShouldTerminate: &*ns] };
+    check!("quitting waits for Paste and Delete to send the key", {
+        pasted
+            && reply == NSApplicationTerminateReply::TerminateLater
+            && keep(id)
+            && PRESSED.get() == 0
+            && !QUIT.get()
+            && wait(mtm, &|| QUIT.take())
+            && PRESSED.get() == 1
+    });
+    // SAFETY: a hidden test cancels termination after the reply, so deliver its final notification here.
+    let (): () = unsafe { msg_send![app(), leaving: &*note] };
+    app().open_history_again();
+    check!("the pasteboard still has the clip after the quitting erase", {
+        !keep(id)
+            && board.stringForType(&NSString::from_str(uti::TEXT)).is_some_and(|s| s.to_string() == "paste on quit")
+    });
+    app().apply(Settings::default());
+    app().clear();
 }
 
 // MARK: Sharing

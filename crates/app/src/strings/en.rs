@@ -149,6 +149,20 @@ pub const STRINGS: Strings = Strings {
     copy: "Copy",
     copy_plain: "Copy as Plain Text",
     copy_formatted: "Copy with Formatting",
+    // The submenu of several texts or links. The four choices go between the texts.
+    paste_joined: "Paste Separated By",
+    copy_joined: "Copy Separated By",
+    space: "Space",
+    comma: "Comma",
+    tab: "Tab",
+    empty_line: "Empty Line",
+    // The save action for several texts, and its footer notice if the result contains a key.
+    save_joined: "Save as One Pinned Clip",
+    joined_has_key: "Not saved: it contains a key",
+    // Above Delete in the menu of an unpinned clip. The copy stays on the pasteboard.
+    paste_and_delete: "Paste and Delete",
+    copy_and_delete: "Copy and Delete",
+    // Other actions on a single clip.
     rename: "Rename",
     copy_text: "Copy Text",
     save_image: "Save Image…",

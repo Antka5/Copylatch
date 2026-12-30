@@ -24,6 +24,7 @@ use crate::{views, voice};
 use copylatch_core::classify::is_image;
 use copylatch_core::secrets::{self, Secret};
 use copylatch_core::settings::Shortcut;
+use copylatch_core::several::Separator;
 use copylatch_core::store::Thumbnail;
 use copylatch_core::{
     Arrangement, Capture, Clip, Hotkey, Keep, Kind, Look, Recovered, Representation, Retention, Settings, Store, Sum,
@@ -1744,6 +1745,23 @@ impl App {
         self.put(&reps, self.gives(shift), &[id], paste)
     }
 
+    /// Once the pasteboard has its own copy, take the clip out of the history for good.
+    pub fn use_and_delete(&self, id: i64, paste: bool) -> bool {
+        let clip = check("cannot read a clip", self.store().clip(id)).flatten();
+        if clip.is_none_or(|c| c.pinned) || self.deleted().contains(&id) || !self.use_clip(id, false, paste) {
+            return false;
+        }
+        let v = self.ivars();
+        if v.notified.get() == Some(id) {
+            self.end_notification();
+        }
+        v.to_erase.borrow_mut().insert(id);
+        if self.is_pasting() {
+            self.reap_after_paste();
+        }
+        true
+    }
+
     /// The same for several clips, as a single copy. False also when they do not go
     /// together. They are not a new clip, as the one of `use_clip` is
     /// not: all of them move to the top. Together they never have a format.
@@ -1751,11 +1769,15 @@ impl App {
         if let [id] = ids {
             return self.use_clip(*id, shift, paste);
         }
+        self.use_joined(ids, Separator::NewLine, paste)
+    }
+
+    pub fn use_joined(&self, ids: &[i64], by: Separator, paste: bool) -> bool {
         if self.is_pasting() {
             return false;
         }
         self.ivars().chosen_in.set(self.in_front());
-        let Some(reps) = self.together(ids) else { return false };
+        let Some(reps) = self.together(ids, by) else { return false };
         if !self.put(&reps, Give::Whole, ids, paste) {
             return false;
         }
@@ -1782,7 +1804,7 @@ impl App {
         true
     }
 
-    fn any_hidden(&self, ids: &[i64]) -> bool {
+    pub fn any_hidden(&self, ids: &[i64]) -> bool {
         ids.iter().any(|id| check("cannot read a clip", self.store().is_hidden(*id)).unwrap_or(true))
     }
 
@@ -2043,12 +2065,49 @@ impl App {
     /// in the history.
     pub fn add_text(&self, name: &str, text: &str) -> bool {
         let Some((capture, kind)) = self.changed(None, text) else { return false };
-        let stored = self.ivars().store.borrow_mut().insert_pinned(&capture, kind, name, system::now());
-        let Some(stored) = check("cannot store a clip", stored) else { return false };
+        self.keep_text(name, &capture, kind).is_some()
+    }
+
+    fn keep_text(&self, name: &str, capture: &Capture, kind: Kind) -> Option<i64> {
+        let stored = self.ivars().store.borrow_mut().insert_pinned(capture, kind, name, system::now());
+        let stored = check("cannot store a clip", stored)?;
         self.not_deleted(stored.id);
         voice::say(|| tr().did_save_and_pin.into());
         self.signal(stored.id, true);
         self.with_panel(Panel::reload);
+        Some(stored.id)
+    }
+
+    pub fn can_join_text(&self, ids: &[i64]) -> bool {
+        if ids.len() < 2 {
+            return false;
+        }
+        let deleted = self.deleted();
+        let sum = self.sum(ids);
+        sum.texts == ids.len()
+            && sum.bytes <= pasteboard::MAX_BYTES as u64
+            && !ids.iter().any(|id| deleted.contains(id))
+    }
+
+    pub fn save_joined(&self, ids: &[i64]) -> bool {
+        if !self.can_join_text(ids) || self.any_hidden(ids) {
+            self.not_done(tr().text_not_saved);
+            return false;
+        }
+        let saved = self.joined_text(ids, Separator::NewLine).and_then(|text| self.changed(None, &text));
+        let Some((capture, kind)) = saved else {
+            self.not_done(tr().text_not_saved);
+            return false;
+        };
+        if self.taken_now().hides && secret_in(&capture, kind).is_some() {
+            self.not_done(tr().joined_has_key);
+            return false;
+        }
+        let Some(id) = self.keep_text("", &capture, kind) else {
+            self.not_done(tr().text_not_saved);
+            return false;
+        };
+        self.with_panel(|p| p.bring_back(&[id]));
         true
     }
 
@@ -2098,14 +2157,11 @@ impl App {
 
     /// What several clips are as a single copy, in this order: one text, or many files.
     /// Nothing when they do not go together.
-    pub fn together(&self, ids: &[i64]) -> Option<Vec<Representation>> {
+    pub fn together(&self, ids: &[i64], by: Separator) -> Option<Vec<Representation>> {
         match self.sum(ids).together(pasteboard::MAX_BYTES as u64) {
             Together::Text => {
-                let mut all = String::new();
-                for id in ids {
-                    several::add_text(&mut all, &self.plain_text(*id)?);
-                }
-                Some(vec![Representation { item: 0, uti: uti::TEXT.into(), data: all.into_bytes() }])
+                let text = self.joined_text(ids, by)?;
+                Some(vec![Representation { item: 0, uti: uti::TEXT.into(), data: text.into_bytes() }])
             }
             Together::Files => {
                 let (mut all, mut pictures) = (Vec::new(), 0);
@@ -2128,6 +2184,10 @@ impl App {
             }
             Together::Mixed | Together::TooLarge => None,
         }
+    }
+
+    fn joined_text(&self, ids: &[i64], by: Separator) -> Option<String> {
+        several::join_texts(ids.iter().map(|id| self.plain_text(*id)), by, pasteboard::MAX_BYTES)
     }
 
     fn plain_text(&self, id: i64) -> Option<String> {
@@ -2184,16 +2244,17 @@ impl App {
             let modes = NSArray::from_slice(&[NSRunLoopCommonModes]);
             self.performSelector_withObject_afterDelay_inModes(sel!(pressPaste:), None, 0.06, &modes);
         }
-        if !v.live {
-            return;
-        }
         if !self.deleted().is_empty() {
-            // Erasing many clips takes longer than that, and the paste comes first.
-            // SAFETY: as above, and it cancels only a request made by this object.
-            unsafe {
-                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self, sel!(reap:), None);
-                self.performSelector_withObject_afterDelay(sel!(reap:), None, PASTED_AFTER);
-            }
+            self.reap_after_paste();
+        }
+    }
+
+    fn reap_after_paste(&self) {
+        // Erasing many clips takes longer than that, and the paste comes first.
+        // SAFETY: the selector takes one object, and only this object's request is cancelled.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self, sel!(reap:), None);
+            self.performSelector_withObject_afterDelay(sel!(reap:), None, PASTED_AFTER);
         }
     }
 
@@ -2258,6 +2319,10 @@ impl App {
     /// One step at least. Returns whether there is more. What cannot be erased stays out of
     /// the list, and it tries again later: with the next panel that closes, or after a while.
     fn erase_for(&self, longest: Duration) -> bool {
+        // Reopening the panel can finish pending deletions before the automatic paste.
+        if self.is_pasting() {
+            return false;
+        }
         let v = self.ivars();
         let start = Instant::now();
         loop {

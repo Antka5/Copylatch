@@ -21,8 +21,10 @@
 ## Usare
 
 - **Più elementi insieme.** Sceglili con ⌘-clic, ⇧-clic o ⇧↑ ⇧↓, poi fai clic su uno di loro per incollarli in una volta, nell'ordine in cui li hai scelti. Testi e link vanno uno sotto l'altro, immagini e file come se li avessi copiati insieme nel Finder. I due tipi non si mescolano.
+- **Unisci i testi con un separatore.** Seleziona più testi o link e apri il loro menu per unirli con uno spazio, una virgola, una tabulazione o una riga vuota. **Salva come unico elemento fissato** li mette uno sotto l’altro e conserva il risultato per riusarlo.
 - **Oppure uno alla volta.** Sceglili e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare al pannello. Qui testi, immagini e file si possono mescolare. Un numero accanto all'icona nella barra dei menu dice quanti ne mancano.
 - **Raccogli, poi incolla in ordine.** Scegli **Raccogli e incolla in ordine** dal menu, copia quello che ti serve in qualsiasi app, poi scegli **Incolla in ordine**. Ogni ⌘V incolla il successivo. Mentre raccogli, un numero con il più conta le copie e ⌘V incolla sempre l'ultima. Nelle impostazioni puoi darle una scorciatoia.
+- **Usa un elemento una volta sola.** Fai clic destro su un elemento non fissato e scegli **Incolla ed elimina** o **Copia ed elimina**. Esce dalla cronologia senza possibilità di annullare e puoi incollarlo fino alla prossima copia. Se copi altro prima di incollarlo, l’elemento è perso. Per i file si elimina solo la voce nella cronologia.
 - **Correggi prima di incollare:** ⌘E apre un testo o un link in una piccola finestra. Lo modifichi, poi lo incolli o lo salvi al posto di quello vecchio.
 - **Immagini** che si ingrandiscono quando ci passi sopra, da trascinare in altre app o salvare come file.
 - **Condivisione** con AirDrop, Messaggi, Mail e le altre app del menu di condivisione del Mac: fai clic destro su un elemento e scegli **Condividi…**

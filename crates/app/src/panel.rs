@@ -16,6 +16,7 @@ use crate::views::{
 };
 use crate::voice;
 use block2::{RcBlock, StackBlock};
+use copylatch_core::several::Separator;
 use copylatch_core::{Arrangement, Kind, PanelPosition, Query, Row, Settings, Together, uti};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
@@ -943,6 +944,23 @@ define_class!(
         #[unsafe(method(copyOther:))]
         fn copy_other(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, true, false)) }
 
+        #[unsafe(method(pasteJoined:))]
+        fn paste_joined(&self, by: Option<&AnyObject>) { self.join(by, true) }
+
+        #[unsafe(method(copyJoined:))]
+        fn copy_joined(&self, by: Option<&AnyObject>) { self.join(by, false) }
+
+        #[unsafe(method(saveJoined:))]
+        fn save_joined(&self, by: Option<&AnyObject>) {
+            if let Some(ids) = self.all_meant(by) { app().save_joined(&ids); }
+        }
+
+        #[unsafe(method(pasteAndDelete:))]
+        fn paste_and_delete(&self, by: Option<&AnyObject>) { self.use_and_delete(by, true) }
+
+        #[unsafe(method(copyAndDelete:))]
+        fn copy_and_delete(&self, by: Option<&AnyObject>) { self.use_and_delete(by, false) }
+
         #[unsafe(method(copyImageText:))]
         fn copy_image_text(&self, by: Option<&AnyObject>) {
             self.act(by, |id| {
@@ -1180,7 +1198,7 @@ thread_local! {
 fn footer_texts() -> Vec<String> {
     let t = tr();
     let always = [t.paused, t.paused_until_tomorrow, t.paused_for_next_copy];
-    let refused = [t.copy_refused, t.text_not_saved, t.change_not_saved];
+    let refused = [t.copy_refused, t.text_not_saved, t.change_not_saved, t.joined_has_key];
     let mut all: Vec<String> = always.into_iter().chain(refused).map(String::from).collect();
     all.push((t.still_to_paste)(100));
     all.extend([(t.collecting)(0), (t.collecting)(100), t.not_ready.into()]);
@@ -2616,7 +2634,7 @@ impl Panel {
 
     /// The same for several clips, or nothing if they do not go together.
     fn dragged_together(&self, chosen: &[i64]) -> Vec<Writer> {
-        let reps = app().together(chosen).unwrap_or_default();
+        let reps = app().together(chosen, Separator::NewLine).unwrap_or_default();
         let files = reps.iter().any(|r| r.uti == uti::FILE_URL);
         let wanted = reps.iter().filter(|r| !files || r.uti == uti::FILE_URL);
         let texts = wanted.filter_map(|r| std::str::from_utf8(&r.data).ok()).map(NSString::from_str);
@@ -3654,6 +3672,28 @@ impl Panel {
         given
     }
 
+    /// A join is about the entire selection carried by the menu item.
+    fn all_meant(&self, by: Option<&AnyObject>) -> Option<Vec<i64>> {
+        given(by).filter(|ids| app().can_join_text(ids)).or_else(|| {
+            app().beep();
+            None
+        })
+    }
+
+    fn join(&self, by: Option<&AnyObject>, paste: bool) {
+        let separator = by
+            .and_then(|b| b.downcast_ref::<NSMenuItem>())
+            .and_then(|item| Separator::CHOICES.get(item.tag() as usize));
+        let Some(separator) = separator else { return app().beep() };
+        if let Some(ids) = self.all_meant(by) {
+            self.try_with(&ids, |ids| app().use_joined(ids, *separator, paste));
+        }
+    }
+
+    fn use_and_delete(&self, by: Option<&AnyObject>, paste: bool) {
+        self.act(by, |id| self.try_with(&[id], |_| app().use_and_delete(id, paste)));
+    }
+
     /// Runs `f` on the clip that is meant, or on the selected one, if it is the only one: for
     /// what makes no sense with several.
     fn act(&self, by: Option<&AnyObject>, f: impl FnOnce(i64)) {
@@ -3785,13 +3825,18 @@ impl Panel {
         let Some(row) = self.chosen().last().and_then(|id| self.row_of(*id)) else { return };
         // What is chosen in a menu is chosen on purpose.
         self.ivars().landed.set(None);
-        let menu = NSMenu::new(self.mtm());
-        self.add_actions_to_chosen(&menu);
+        let menu = self.chosen_menu();
         let table = &self.ivars().table;
         let row = table.rectOfRow(row);
         let corner = NSPoint::new(row.origin.x + 10.0, row.max().y);
         menu.popUpMenuPositioningItem_atLocation_inView(None, corner, Some(table));
         self.ignore_mouse();
+    }
+
+    pub(crate) fn chosen_menu(&self) -> Retained<NSMenu> {
+        let menu = NSMenu::new(self.mtm());
+        self.add_actions_to_chosen(&menu);
+        menu
     }
 
     fn add_actions_to_chosen(&self, menu: &NSMenu) {
@@ -3802,7 +3847,7 @@ impl Panel {
         }
     }
 
-    fn add_action(&self, menu: &NSMenu, clips: &[i64], title: &str, symbol: &str, action: Sel) {
+    fn add_action(&self, menu: &NSMenu, clips: &[i64], title: &str, symbol: &str, action: Sel) -> Retained<NSMenuItem> {
         // SAFETY: every action passed here exists on this class.
         let item = unsafe {
             NSMenuItem::initWithTitle_action_keyEquivalent(
@@ -3820,6 +3865,7 @@ impl Panel {
         views::set_symbol(&item, symbol);
         views::set_keys(&item, keys_of(action));
         menu.addItem(&item);
+        item
     }
 
     fn add_pin(&self, menu: &NSMenu, clips: &[i64], pinned: bool) {
@@ -3830,14 +3876,33 @@ impl Panel {
     fn add_actions_to_several(&self, menu: &NSMenu, chosen: &[i64]) {
         let add = |title: &str, symbol, action| self.add_action(menu, chosen, title, symbol, action);
         let sum = app().sum(chosen);
-        if matches!(sum.together(MAX_BYTES as u64), Together::Text | Together::Files) {
-            if app().pastes() {
+        let together = sum.together(MAX_BYTES as u64);
+        let paste = app().pastes();
+        if matches!(together, Together::Text | Together::Files) {
+            if paste {
                 add(tr().paste, "doc.on.clipboard", sel!(pasteClip:));
             }
             add(tr().copy, "doc.on.doc", sel!(copyClip:));
         }
+        let texts = together == Together::Text && sum.texts == chosen.len();
+        if texts {
+            let t = tr();
+            let (title, action) =
+                if paste { (t.paste_joined, sel!(pasteJoined:)) } else { (t.copy_joined, sel!(copyJoined:)) };
+            let sub = NSMenu::new(self.mtm());
+            for (n, name) in [t.space, t.comma, t.tab, t.empty_line].into_iter().enumerate() {
+                self.add_action(&sub, chosen, name, "", action).setTag(n as isize);
+            }
+            let parent = NSMenuItem::new(self.mtm());
+            parent.setTitle(&NSString::from_str(title));
+            menu.addItem(&parent);
+            parent.setSubmenu(Some(&sub));
+        }
         add(tr().one_by_one, "list.number", sel!(pasteOneByOne:));
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        if texts && !app().any_hidden(chosen) {
+            add(tr().save_joined, "pin", sel!(saveJoined:));
+        }
         self.add_pin(menu, chosen, sum.all_pinned());
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         add(&(tr().delete_clips)(chosen.len() as u64), "trash", sel!(deleteClip:));
@@ -3893,6 +3958,15 @@ impl Panel {
             add(&(tr().never_save_from)(name), "hand.raised", sel!(ignoreApp:));
             // Away from the most used one, which is always alone at the end.
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        }
+        if !clip.pinned {
+            let t = tr();
+            let (title, action) = if paste {
+                (t.paste_and_delete, sel!(pasteAndDelete:))
+            } else {
+                (t.copy_and_delete, sel!(copyAndDelete:))
+            };
+            add(title, "doc.on.clipboard", action);
         }
         add(tr().delete, "trash", sel!(deleteClip:));
     }
@@ -3992,6 +4066,9 @@ impl Panel {
             .itemArray()
             .iter()
             .filter_map(|item| {
+                if item.hasSubmenu() {
+                    return None;
+                }
                 let action = item.action()?;
                 let run = RcBlock::new(move || Bool::new(app().with_panel(|p| p.run(id, action)) == Some(true)));
                 let new = NSAccessibilityCustomAction::alloc();

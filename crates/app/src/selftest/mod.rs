@@ -44,7 +44,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
 use opening::{opening, reopening};
-use pasting::{aiming, in_turn, sharing};
+use pasting::{aiming, in_turn, joined, sharing, using_up};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
@@ -550,6 +550,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("in_the_search", &|| in_the_search(mtm, &board)),
             ("naming", &|| naming(mtm, &board)),
             ("choosing", &|| choosing(mtm, &board, &dir)),
+            ("joined", &|| joined(mtm, &board, &dir)),
             ("undoing", &|| undoing(mtm, &board, &dir)),
             ("failing", &|| failing(mtm, &board, &dir)),
             ("leaving", &|| leaving(mtm, &board)),
@@ -558,6 +559,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
             ("collecting", &|| collecting::collecting(mtm, &board)),
+            ("using_up", &|| using_up(mtm, &board, &dir)),
             ("plain_first", &|| formats::plain_first(mtm, &board)),
             ("commands", &|| commands(mtm, &board)),
             ("answering", &|| answering(mtm, &board, &dir, shots.as_deref())),

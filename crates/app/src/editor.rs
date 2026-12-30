@@ -489,7 +489,7 @@ impl Editor {
         !changed
     }
 
-    fn is_asking(&self) -> bool {
+    pub(crate) fn is_asking(&self) -> bool {
         !self.ivars().question.isHidden()
     }
 

@@ -185,6 +185,7 @@ pub struct Ivars {
     /// The change count when our own files were put on the pasteboard, if ever.
     lent: Cell<Option<isize>>,
     front: RefCell<Origin>,
+    behind: RefCell<Option<Retained<NSRunningApplication>>>,
     status: RefCell<Option<Retained<NSStatusItem>>>,
     /// The icon is showing that something was copied.
     copied: Cell<bool>,
@@ -283,6 +284,12 @@ define_class!(
     unsafe impl NSObjectProtocol for App {}
 
     unsafe impl NSApplicationDelegate for App {
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopened(&self, _: &NSApplication, _: bool) -> bool {
+            self.come_back(login::just_now());
+            false
+        }
+
         /// Whoever asks: our menu, macOS at the end of the day, or an update.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
@@ -348,9 +355,15 @@ define_class!(
             // SAFETY: the notification carries the application under this key.
             let app = note.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey }));
             let origin = match app.and_then(|a| a.downcast::<NSRunningApplication>().ok()) {
-                Some(a) => Origin {
-                    id: a.bundleIdentifier().map(|s| s.to_string()),
-                    name: a.localizedName().map(|s| s.to_string()),
+                Some(a) => {
+                    let origin = Origin {
+                        id: a.bundleIdentifier().map(|s| s.to_string()),
+                        name: a.localizedName().map(|s| s.to_string()),
+                    };
+                    if a.processIdentifier() != std::process::id() as i32 {
+                        *self.ivars().behind.borrow_mut() = Some(a);
+                    }
+                    origin
                 },
                 None => Origin::frontmost(),
             };
@@ -760,6 +773,7 @@ impl App {
             latest: RefCell::default(),
             lent: Cell::new(None),
             front: RefCell::default(),
+            behind: RefCell::default(),
             status: RefCell::default(),
             copied: Cell::new(false),
             collecting: RefCell::default(),
@@ -860,6 +874,7 @@ impl App {
         }
 
         *self.ivars().front.borrow_mut() = Origin::frontmost();
+        *self.ivars().behind.borrow_mut() = share::in_front();
         // SAFETY: selectors exist on this class and take one object argument.
         unsafe {
             NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
@@ -1570,6 +1585,38 @@ impl App {
     fn icon_frame(&self) -> Option<NSRect> {
         let status = self.ivars().status.borrow();
         status.as_ref().and_then(|s| s.button(self.mtm())).and_then(|b| b.window()).map(|w| w.frame())
+    }
+
+    pub fn come_back(&self, at_login: bool) {
+        self.come_back_with(at_login, || {
+            let v = self.ivars();
+            if v.live {
+                let behind = v.behind.borrow().clone();
+                share::give_back(self.mtm(), behind.as_deref());
+            }
+        });
+    }
+
+    pub(crate) fn come_back_with(&self, at_login: bool, give_back: impl FnOnce()) {
+        if at_login {
+            return;
+        }
+        // A question of ours is waiting for an answer: it comes first, with the keyboard.
+        if NSApplication::sharedApplication(self.mtm()).modalWindow().is_some() {
+            return;
+        }
+        let v = self.ivars();
+        let asking = v.editors.borrow().iter().rev().find(|e| !e.is_closed() && e.is_asking()).cloned();
+        if let Some(editor) = asking {
+            return editor.show();
+        }
+        if self.shortcut_refused() {
+            return self.show_settings(Some(tr().general));
+        }
+        if !v.editors.borrow().iter().any(|e| !e.is_closed()) && v.prefs.borrow().is_none() {
+            give_back();
+        }
+        self.open_panel(false);
     }
 
     pub fn open_panel(&self, from_icon: bool) {
@@ -3530,6 +3577,9 @@ pub fn several_clips(done: &str, count: usize) -> String {
 pub fn present(window: &NSWindow, take_keyboard: bool) {
     #[cfg(feature = "self-test")]
     if crate::selftest::hide(window) {
+        if take_keyboard {
+            crate::selftest::KEYBOARD_REQUEST.set(window.windowNumber());
+        }
         return;
     }
     if take_keyboard {

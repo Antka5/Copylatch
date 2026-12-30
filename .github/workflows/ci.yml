@@ -57,7 +57,8 @@ jobs:
     needs: tested
     if: ${{ !cancelled() && needs.tested.outputs.same != 'true' }}
     runs-on: macos-latest
-    timeout-minutes: 20
+    # Some of these Macs are twice as slow as others.
+    timeout-minutes: 30
     # Two Macs share the steps of the test: all of them on one take a quarter of an hour.
     strategy:
       fail-fast: false

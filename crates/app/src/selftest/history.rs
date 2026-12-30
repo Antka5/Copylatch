@@ -983,12 +983,18 @@ pub(super) fn quitting(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     BufReader::new(lock.stdout.take().unwrap()).read_line(&mut ready).unwrap();
     assert_eq!(ready.trim(), "ready");
     ALERTS.take();
+    // SQLite adds up the naps it asks for, not the time that passes: on a slow Mac the same
+    // five seconds take nine. So this counts in waits, and quitting may take only one.
+    let start = std::time::Instant::now();
+    assert!(app().store().set_name(deleted, "no").is_err());
+    let one = start.elapsed().as_secs_f64();
+    assert!(one > 4.0, "the history was not locked");
     let start = std::time::Instant::now();
     quit();
     let took = start.elapsed().as_secs_f64();
     assert!(lock.wait().unwrap().success());
-    check!(format!("a locked history does not hold up shutdown ({took:.1} s)"), {
-        took < 10.0 && ALERTS.take().is_empty() && titles("resta") == ["resta"] && !app().store().is_clearing()
+    check!(format!("a locked history does not hold up shutdown ({took:.1} s, one wait {one:.1} s)"), {
+        took < one * 1.7 && ALERTS.take().is_empty() && titles("resta") == ["resta"] && !app().store().is_clearing()
     });
     app().close_panel();
     app().finish_erasing();

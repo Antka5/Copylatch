@@ -1160,7 +1160,10 @@ pub(super) fn deleting(mtm: MainThreadMarker, board: &NSPasteboard) {
             app().with_panel(|p| p.set_filter(2));
             undo();
         };
-        for (how, empty) in [("escape", &escape as &dyn Fn()), ("cutting", &cut), ("undoing", &bring_back)] {
+        let show = || press(mtm, 37, "l", command);
+        let ways: [(&str, &dyn Fn()); 4] =
+            [("escape", &escape), ("cutting", &cut), ("undoing", &bring_back), ("command-L", &show)];
+        for (how, empty) in ways {
             start();
             write("tre");
             empty();

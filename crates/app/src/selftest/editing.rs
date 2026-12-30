@@ -1,9 +1,9 @@
 //! Changing and writing texts, names, dates and the search field.
 
 use super::helpers::{
-    arranged, asked, clips, copy, find, frame, hold, inside, items, key_event, lined_up, marks, meddle, menu_opened_by,
-    name_field, newest, on_screen, painting, pause, press, press_in, preview, release_json, says, send, spin, titles,
-    unpin_all, wait, write,
+    arranged, asked, clips, copy, delete_all, find, frame, hold, inside, items, key_event, lined_up, list, marks,
+    meddle, menu_opened_by, name_field, newest, on_screen, painting, pause, press, press_in, preview, release_json,
+    says, send, spin, titles, unpin_all, wait, write,
 };
 use super::{FAILED, HIDDEN, QUIT, TOO_SOON};
 use crate::app::{Leaving, app};
@@ -11,15 +11,15 @@ use crate::editor::Editor;
 use crate::strings::{Language, tr};
 use crate::update::Place;
 use crate::voice::heard;
-use crate::{strings, system, update, views};
+use crate::{strings, system, update, views, voice};
 use copylatch_core::{Capture, Kind, Look, PanelPosition, Query, Representation, Settings, Store, uti};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAccessibilityMenuButtonRole, NSApplication, NSApplicationTerminateReply, NSBitmapImageFileType,
-    NSButton, NSColorSpace, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard, NSProgressIndicator,
-    NSScrollView, NSSearchField, NSSearchFieldCell, NSTextField, NSTextView, NSView, NSWindow,
+    NSButton, NSColorSpace, NSControlStateValueOn, NSEvent, NSEventModifierFlags, NSEventType, NSMenu, NSPasteboard,
+    NSProgressIndicator, NSScrollView, NSSearchField, NSSearchFieldCell, NSTextField, NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{
     NSArray, NSNotFound, NSNotification, NSObjectNSDelayedPerforming, NSPoint, NSRange, NSRect, NSRunLoopCommonModes,
@@ -795,6 +795,159 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
         });
     }
     strings::speak(Some(before));
+}
+
+/// From what a search or a filter has found to the place of a clip in the whole list.
+pub(super) fn showing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    let (none, command) = (NSEventModifierFlags::empty(), NSEventModifierFlags::Command);
+    let t = tr();
+    let fresh = |clips: usize| {
+        app().close_panel();
+        delete_all();
+        app().apply(Settings { position: PanelPosition::Center, ..Settings::default() });
+        (1..=clips).for_each(|i| copy(mtm, board, "Notes", &[&[(uti::TEXT, format!("nota {i}.").as_bytes())]]));
+        app().open_panel(false);
+        spin(mtm, 0.05);
+    };
+    let page = || app().with_panel(|p| p.windows().0.contentView()).flatten().expect("contents");
+    let typed = || find::<NSSearchField>(&page())[0].stringValue().to_string();
+    let count = || app().with_panel(|p| p.count()).unwrap_or_default();
+    let write = |s: &str| _ = app().with_panel(|p| p.type_text(s));
+    let title = |id: i64| app().store().clip(id).expect("clip").map(|c| c.title);
+    let is = |wanted: &str| app().with_panel(|p| p.selected()).flatten().and_then(title).as_deref() == Some(wanted);
+    let show = || press(mtm, 37, "l", command);
+    // How much of the list there is over the selected row, and under it.
+    let around = || {
+        let (row, seen) = (list().rectOfRow(list().selectedRow()), list().visibleRect());
+        (row.origin.y - seen.origin.y, seen.max().y - row.max().y)
+    };
+    let menu = || app().with_panel(|p| p.clip_menu(list().selectedRow())).expect("the panel is open");
+    let at = |menu: &NSMenu| items(menu).iter().position(|i| i.0 == t.show_in_history);
+
+    fresh(30);
+    check!("with the whole list there is nothing to go back to", {
+        app().with_panel(|p| p.select_first());
+        let before = around();
+        show();
+        at(&menu()).is_none() && is("nota 30.") && around() == before
+    });
+    write("nota 15.");
+    check!("the search finds one clip", is("nota 15.") && count() == 1);
+    show();
+    let (over, under) = around();
+    check!(format!("command-L shows it among the others, in the middle: {over}, {under}"), {
+        typed().is_empty() && is("nota 15.") && count() == 30 && over > 40.0 && (over - under).abs() <= 1.0
+    });
+    let neighbours = |step: isize, wanted: &str| {
+        app().with_panel(|p| p.step(step));
+        let good = is(wanted);
+        app().with_panel(|p| p.step(-step));
+        good
+    };
+    check!("next to those copied before and after", neighbours(1, "nota 14.") && neighbours(-1, "nota 16."));
+    // In quotes, or "nota 1." would find "nota 21." too.
+    for (clip, end) in [("nota 30.", "first"), ("nota 1.", "last")] {
+        write(&format!("\"{clip}\""));
+        show();
+        let (over, under) = around();
+        check!(format!("the {end} one is whole: {over}, {under}"), is(clip) && over >= 0.0 && under >= 0.0);
+    }
+    // With a filter alone, and from the menu.
+    app().with_panel(|p| p.set_filter(1));
+    app().with_panel(|p| p.select_first());
+    (0..9).for_each(|_| _ = app().with_panel(|p| p.step(1)));
+    let open = menu();
+    let item = at(&open);
+    check!("a filter has it in the menu, after Rename and with its key", {
+        let all = items(&open);
+        item.is_some_and(|i| all[i - 1].0 == t.rename && all[i].2 == "l")
+    });
+    // The list may change while the menu is open: it is about its own clip.
+    app().with_panel(|p| p.select_first());
+    open.performActionForItemAtIndex(item.unwrap_or_default() as isize);
+    let all = app().with_panel(|p| p.filters().len()) == Some(5) && at(&menu()).is_none();
+    check!("the menu shows the clip it was opened on, without the filter", all && is("nota 21."));
+
+    write("nota 12.");
+    let open = menu();
+    let item = at(&open).unwrap_or_default() as isize;
+    meddle(dir, "PRAGMA foreign_keys = ON; DELETE FROM clips WHERE title = 'nota 12.'");
+    let beeps = app().beeps();
+    open.performActionForItemAtIndex(item);
+    check!("if it has gone meanwhile it beeps, and the search stays", {
+        typed() == "nota 12." && app().beeps() == beeps + 1
+    });
+
+    // Several have several places.
+    write("nota 2");
+    press(mtm, 125, "\u{F701}", NSEventModifierFlags::Shift);
+    let before = app().with_panel(|p| p.chosen());
+    show();
+    check!("with several chosen it does nothing", {
+        typed() == "nota 2"
+            && before.as_ref().is_some_and(|c| c.len() == 2)
+            && app().with_panel(|p| p.chosen()) == before
+    });
+    let several = app().with_panel(|p| p.menu_of_chosen()).expect("the panel is open");
+    check!("and is not in their menu", !several.iter().any(|i| i == t.show_in_history));
+
+    // As after Escape: the search does not come back, and nothing is deleted at once.
+    write("\"nota 9.\"");
+    show();
+    press(mtm, 6, "z", command);
+    press(mtm, 51, "\u{7f}", none);
+    check!("command-Z and delete right after do nothing", typed().is_empty() && is("nota 9.") && count() == 29);
+
+    // A pinned clip has its place among the pinned ones.
+    write("\"nota 5.\"");
+    press(mtm, 35, "p", command);
+    write("");
+    app().fold_pinned(true);
+    write("\"nota 5.\"");
+    show();
+    check!("a folded clip is shown under its title", !app().folds_pinned() && is("nota 5.") && count() == 29);
+
+    // What VoiceOver offers and says.
+    write("\"nota 7.\"");
+    let id = app().with_panel(|p| p.selected()).flatten().expect("a clip");
+    let actions = app().with_panel(|p| p.spoken_actions(id)).expect("the panel is open");
+    let action = actions.iter().find(|a| a.name().to_string() == t.show_in_history);
+    heard::listen(true);
+    // SAFETY: the block is alive as long as its action.
+    let answer = action.is_some_and(|a| unsafe { &*a.handler() }.call(()).as_bool());
+    wait(mtm, &|| typed().is_empty());
+    let said = heard::take();
+    heard::listen(false);
+    check!(format!("VoiceOver has it too, and reads the clip: {said:?}"), {
+        let clip = heard::fresh(voice::describe(id).expect("a clip"));
+        answer && typed().is_empty() && is("nota 7.") && said == [clip]
+    });
+
+    // Only something outside the app can take a clip away and leave its row.
+    app().fold_pinned(true);
+    app().with_panel(|p| p.set_filter(1));
+    write("\"nota 11.\"");
+    let stale = app().with_panel(|p| p.selected());
+    meddle(dir, "PRAGMA foreign_keys = ON; DELETE FROM clips WHERE title = 'nota 11.'");
+    let beeps = app().beeps();
+    show();
+    let chip = find::<NSButton>(&page()).into_iter().find(|b| b.title().to_string() == t.text).expect("the filter");
+    check!("command-L on a clip that has gone beeps, and changes nothing", {
+        app().beeps() == beeps + 1
+            && typed() == "\"nota 11.\""
+            && chip.state() == NSControlStateValueOn
+            && app().folds_pinned()
+            && stale.flatten().is_some()
+            && app().with_panel(|p| p.selected()) == stale
+    });
+
+    fresh(3);
+    write("nota 1.");
+    show();
+    let (over, under) = around();
+    check!("a short list stays whole", is("nota 1.") && count() == 3 && over >= 0.0 && under >= 0.0);
+    app().close_panel();
+    app().apply(Settings::default());
 }
 
 // MARK: Search field

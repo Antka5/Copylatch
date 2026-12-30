@@ -150,6 +150,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "Copy as Plain Text",
     copy_formatted: "Copy with Formatting",
     rename: "Rename",
+    show_in_history: "Show in History",
     copy_text: "Copy Text",
     save_image: "Save Image…",
     share: "Share…",

@@ -112,6 +112,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "Copier en texte brut",
     copy_formatted: "Copier avec mise en forme",
     rename: "Renommer",
+    show_in_history: "Afficher dans l’historique",
     copy_text: "Copier le texte",
     save_image: "Enregistrer l’image…",
     share: "Partager…",

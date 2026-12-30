@@ -110,6 +110,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "Copia solo testo",
     copy_formatted: "Copia con formattazione",
     rename: "Rinomina",
+    show_in_history: "Mostra nella cronologia",
     copy_text: "Copia testo",
     save_image: "Salva immagine…",
     share: "Condividi…",

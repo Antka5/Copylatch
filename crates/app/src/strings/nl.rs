@@ -110,6 +110,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "Kopieer zonder opmaak",
     copy_formatted: "Kopieer met opmaak",
     rename: "Wijzig naam",
+    show_in_history: "Toon in geschiedenis",
     copy_text: "Kopieer tekst",
     save_image: "Bewaar afbeelding…",
     share: "Deel…",

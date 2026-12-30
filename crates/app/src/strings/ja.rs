@@ -108,6 +108,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "書式なしでコピー",
     copy_formatted: "書式付きでコピー",
     rename: "名称変更",
+    show_in_history: "履歴に表示",
     copy_text: "テキストをコピー",
     save_image: "画像を保存…",
     share: "共有…",

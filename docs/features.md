@@ -14,6 +14,7 @@
 - **Quick filters.** Text, images, links and files, or type `app:safari` and `type:image` in the search.
 - **Search by day.** The calendar at the end of the search has a menu with today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
 - **Your own texts.** ⌘N writes a new one, such as a reply you send often. Give it a name if you like: it stays with the pinned clips, ready to paste.
+- **Back to its place.** Found something? ⌘L empties the search and shows that clip in the whole list, between those before and after it. The list goes by last use, so a clip you have pasted again is next to what you used then. Pinned clips are shown among the pinned ones.
 - **Names.** Call a clip "IBAN" or "Office address" with ⌘R, and the list shows that in place of its first words. The search finds both, and what you paste stays the same.
 - **Where it came from.** App, date, number of copies and, when the browser provides it, the website.
 - **Colors.** A copied color code, such as `#FF8800`, shows its color in the list, and larger in the preview.
@@ -77,6 +78,7 @@
 | ⌘N | Write a new text. In its window, ⌘↩ or ⌘S saves and pins it |
 | ⌘P | Pin or unpin, also several clips |
 | ⌘R | Rename. Return keeps the name, Escape does not, and an empty one brings the title back |
+| ⌘L | With a search or a filter, show the selected clip in its place in the whole list |
 | ⌥⌘↑ ⌥⌘↓ | Move a pinned clip up or down |
 | ← | On a pinned clip, fold the pinned ones under their title. → or ↩ there shows them again |
 | ⌘S | Save the image |

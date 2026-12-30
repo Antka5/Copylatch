@@ -116,6 +116,7 @@ pub const STRINGS: Strings = Strings {
     copy_plain: "Ohne Format kopieren",
     copy_formatted: "Mit Format kopieren",
     rename: "Umbenennen",
+    show_in_history: "Im Verlauf anzeigen",
     copy_text: "Text kopieren",
     save_image: "Bild sichern\u{a0}…",
     share: "Teilen\u{a0}…",

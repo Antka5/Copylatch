@@ -123,6 +123,7 @@ pub struct Strings {
     pub copy_plain: &'static str,
     pub copy_formatted: &'static str,
     pub rename: &'static str,
+    pub show_in_history: &'static str,
     pub copy_text: &'static str,
     pub save_image: &'static str,
     pub share: &'static str,

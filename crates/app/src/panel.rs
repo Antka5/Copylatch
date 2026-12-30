@@ -969,6 +969,9 @@ define_class!(
         #[unsafe(method(renameClip:))]
         fn rename_clip(&self, by: Option<&AnyObject>) { self.act(by, |id| self.start_naming(id)) }
 
+        #[unsafe(method(showInHistory:))]
+        fn show_among_all(&self, by: Option<&AnyObject>) { self.act(by, |id| self.show_in_history(id)) }
+
         #[unsafe(method(stopNaming:))]
         fn stop_naming_action(&self, _: Option<&AnyObject>) { _ = self.finish_naming() }
 
@@ -1105,6 +1108,7 @@ pub fn keys_of(action: Sel) -> &'static str {
         (sel!(editClip:), "⌘E"),
         (sel!(pinClip:), "⌘P"),
         (sel!(renameClip:), "⌘R"),
+        (sel!(showInHistory:), "⌘L"),
         (sel!(saveClip:), "⌘S"),
         (sel!(openSource:), "⌘O"),
         (sel!(deleteClip:), "⌘⌫"),
@@ -2799,20 +2803,12 @@ impl Panel {
     /// Lists again clips that were deleted, and selects them. A search or a filter that
     /// would hide them goes away, and so does the fold they are in.
     pub fn bring_back(&self, ids: &[i64]) {
-        let v = self.ivars();
         self.forget_results();
         self.catch_up();
         let before = self.load();
         let hidden = || ids.iter().any(|id| self.row_of(*id).is_none());
         if hidden() {
-            v.search.setStringValue(ns_string!(""));
-            v.filter.set(0);
-            self.mark_filter();
-            self.refill();
-            if hidden() && app().folds_pinned() {
-                app().fold_pinned(false);
-                self.refill();
-            }
+            self.list_all(ids);
         } else {
             let rows: Vec<NSInteger> = ids.iter().filter_map(|id| self.row_of(*id)).collect();
             self.move_rows(before, Change::Done, None, &rows);
@@ -2830,6 +2826,43 @@ impl Panel {
                 rows.for_each(|row| self.bring_in_sight(row));
             }
         }
+    }
+
+    /// Takes away the search, the filter and the fold that would hide these clips.
+    fn list_all(&self, ids: &[i64]) {
+        let v = self.ivars();
+        v.search.setStringValue(ns_string!(""));
+        v.filter.set(0);
+        self.mark_filter();
+        self.refill();
+        if ids.iter().any(|id| self.row_of(*id).is_none()) && app().folds_pinned() {
+            app().fold_pinned(false);
+            self.refill();
+        }
+    }
+
+    /// From what a search or a filter has found to the whole list, with the clip in the middle.
+    fn show_in_history(&self, id: i64) {
+        let v = self.ivars();
+        if v.can_fold.get() {
+            return;
+        }
+        // The key has not looked for it, and there would be no way back to the search.
+        if !matches!(app().store().clip(id), Ok(Some(_))) {
+            return app().beep();
+        }
+        self.end_notice();
+        self.ignore_mouse();
+        self.list_all(&[id]);
+        let Some(row) = self.row_of(id) else { return };
+        self.show_row(row);
+        let (row, high) = (v.table.rectOfRow(row), v.table.visibleRect().size.height);
+        let middle = row.origin.y + row.size.height / 2.0;
+        v.table.scrollRectToVisible(NSRect::new(
+            NSPoint::new(0.0, middle - high / 2.0),
+            NSSize::new(row.size.width, high),
+        ));
+        self.say_selected();
     }
 
     // MARK: Folding the pinned clips
@@ -3619,6 +3652,7 @@ impl Panel {
             "o" => self.act(None, |id| app().open_source(id)),
             "e" => self.act(None, |id| app().edit(id)),
             "n" => app().new_text(),
+            "l" => self.act(None, |id| self.show_in_history(id)),
             "," => app().open_settings(),
             // Copies the clip, unless part of the search text is selected.
             "c" if editor.is_none_or(|e| e.selectedRange().length == 0) => {
@@ -3876,6 +3910,9 @@ impl Panel {
         self.add_pin(menu, &[id], clip.pinned);
         if clip.hidden.is_none() {
             add(tr().rename, "pencil", sel!(renameClip:));
+        }
+        if !self.ivars().can_fold.get() {
+            add(tr().show_in_history, "list.bullet", sel!(showInHistory:));
         }
         if clip.kind == Kind::Image {
             add(tr().save_image, "square.and.arrow.down", sel!(saveClip:));

@@ -246,6 +246,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Dateien behalten",
     use_at_most: "Maximaler Platz",
     limits_note: "Neue Limits gelten nach einigen Minuten. Fixierte Elemente bleiben immer erhalten.",
+    clear_on_quit: "Verlauf beim Beenden löschen",
+    clear_on_quit_note: "Auch beim Abmelden, Neustart oder Ausschalten, außer wenn ein Update Copylatch neu startet. Fixierte Elemente bleiben erhalten. Ein großer Verlauf kann bis zum nächsten Start auf dem Laufwerk bleiben.",
     in_use: "Belegt",
     clips: |n, size| if n == 1 { format!("1 Element, {size}") } else { format!("{n} Elemente, {size}") },
     one_day: "1 Tag",

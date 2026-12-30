@@ -34,6 +34,7 @@
 - **Coming from Maccy?** Bring its history with you, from the empty panel or from **Settings → History**: dates, pinned clips, their names and images. What Copylatch would not save stays out, and Maccy keeps everything.
 - **Pinned clips** stay at the top, in the order you like: drag them up or down. Click their title to fold them away.
 - **Limits by time and space.** You choose how many days to keep text, images and files, each on its own, and one maximum size for all of them. Pinned clips never expire.
+- **Clear when quitting.** Turn it on in **Settings → History**, and only pinned clips stay when you quit, log out or shut down. A crash or an update of Copylatch clears nothing. If the disk cannot be written at that moment, it tries again the next time you quit. Off at first.
 - **Deleted by mistake?** ⌫ deletes the selected clips without asking, and ⌘Z brings them back, one deletion after the other, until the panel closes. It also takes back a pin that put a clip out of sight.
 - **Pause.** For the next copy only, for 15 minutes, for an hour, until tomorrow morning or until you resume. Unless you chose the last one, it starts saving again by itself.
 - **Leave an app out.** Right-click a clip and choose **Never Save from** and the name of its app. The settings have the list.

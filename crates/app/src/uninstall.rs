@@ -39,12 +39,14 @@ pub fn start() {
 /// Returns where the app is now. On an error it has not moved, and its data is
 /// untouched. Self-tests only touch files, all of them made up.
 pub fn remove(bundle: &Path, keep: Keep) -> Result<PathBuf, String> {
+    app().set_uninstalling(true);
     let id = NSBundle::mainBundle().bundleIdentifier().filter(|_| app().live()).map(|id| id.to_string());
     let at_login = app().live() && forget_login();
     if let Some(id) = &id {
         withdraw_permissions(id);
     }
     let trashed = trash(bundle).inspect_err(|_| {
+        app().set_uninstalling(false);
         if at_login {
             let _ = login::set(true);
         }

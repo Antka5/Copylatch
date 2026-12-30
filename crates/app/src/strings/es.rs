@@ -240,6 +240,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Conservar archivos",
     use_at_most: "Espacio máximo",
     limits_note: "Los nuevos límites se aplican tras unos minutos. Los elementos fijados se conservan siempre.",
+    clear_on_quit: "Borrar el historial al salir",
+    clear_on_quit_note: "También al cerrar sesión, reiniciar o apagar, salvo si una actualización reinicia Copylatch. Los elementos fijados se conservan. Un historial grande puede quedar en el disco hasta la próxima apertura.",
     in_use: "En uso",
     clips: |n, size| if n == 1 { format!("1 elemento, {size}") } else { format!("{n} elementos, {size}") },
     one_day: "1 día",

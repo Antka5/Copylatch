@@ -238,6 +238,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "ファイルの保存期間",
     use_at_most: "使用容量の上限",
     limits_note: "新しい上限は数分後に適用されます。固定した項目は常に残ります。",
+    clear_on_quit: "終了時に履歴を消去",
+    clear_on_quit_note: "ログアウト、再起動、システム終了時も消去します。アップデートによるCopylatchの再起動時は消去しません。固定した項目は残ります。履歴が大きい場合、次回起動時までディスクに残ることがあります。",
     in_use: "使用中",
     clips: |n, size| format!("{n}項目、{size}"),
     one_day: "1日",

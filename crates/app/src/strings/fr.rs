@@ -242,6 +242,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Garder les fichiers",
     use_at_most: "Espace maximal",
     limits_note: "Les nouvelles limites s’appliquent après quelques minutes. Les éléments épinglés sont toujours conservés.",
+    clear_on_quit: "Effacer l’historique en quittant",
+    clear_on_quit_note: "Aussi à la déconnexion, au redémarrage ou à l’arrêt, sauf si une mise à jour relance Copylatch. Les éléments épinglés restent. Un long historique peut rester sur le disque jusqu’au prochain lancement.",
     in_use: "Utilisé",
     // In French zero is singular too.
     clips: |n, size| if n < 2 { format!("{n} élément, {size}") } else { format!("{n} éléments, {size}") },

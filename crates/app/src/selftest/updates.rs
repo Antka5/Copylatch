@@ -725,6 +725,17 @@ pub(super) fn moving(mtm: MainThreadMarker, dir: &Path) {
     check!("only what the file changes is named", {
         asked(&start, &both[..1]) == Some(updates) && asked(&start, &both[1..]) == Some(paste)
     });
+    let clears = [("clear_on_quit", "1")];
+    check!("clearing on quit needs consent", asked(&start, &clears) == Some((tr().turns_on)(tr().clear_on_quit)));
+    check!(
+        "only Import All enables clearing",
+        import(&start, &clears, rest).2 == looks && import(&start, &clears, cancel).2 == start
+    );
+    let enabled = import(&start, &clears, all).2;
+    check!("keeping it on or turning it off needs no question", {
+        let (question, _, off) = import(&enabled, &[("clear_on_quit", "0")], all);
+        enabled.clear_on_quit && asked(&enabled, &clears).is_none() && question.is_none() && off == looks
+    });
     let shown = [("hide_secrets", "0")];
     check!("showing keys is named too", asked(&start, &shown) == Some((tr().turns_off)(tr().hide_secrets)));
     check!("and stays out of the rest", import(&start, &shown, rest).2 == looks);
@@ -804,9 +815,29 @@ pub(super) fn uninstalling(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     app().apply(Settings { max_mb: 250, ..Settings::default() });
     copy(mtm, board, "Notes", &[&[(uti::TEXT, b"PRIVATISSIMO")]]);
     app().toggle_pin(&[app().store().rows(&Query::parse("privatissimo"), None).expect("rows")[0].id]);
+    lock(0o700);
+    app().apply(Settings { clear_on_quit: true, ..app().settings() });
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"conservare")]]);
+    super::FAIL_SWAP.set(true);
+    let kept = Keep { history: true, settings: true };
+    let moved = uninstall::remove(&bundle, kept).expect("moved before the failed swap");
+    assert!(moved.to_string_lossy().contains("Copylatch self-test"));
+    std::fs::rename(moved, &bundle).expect("put the made-up bundle back");
+    assert!(!super::FAIL_SWAP.get());
+    super::history::quit(mtm);
+    check!(
+        "a failed swap still respects Keep History",
+        app().store().is_on_disk() && titles("conservare") == ["conservare"]
+    );
+    lock(0o500);
     let failed = uninstall::remove(&bundle, Keep::default()).is_err();
     check!("an app that cannot move loses nothing", failed && bundle.exists() && titles("privatissimo").len() == 1);
     lock(0o700);
+    super::history::quit(mtm);
+    check!(
+        "after a failed move an ordinary quit clears again",
+        titles("conservare").is_empty() && titles("privatissimo").len() == 1
+    );
     let trashed = uninstall::remove(&bundle, keep);
     let there = trashed.as_ref().is_ok_and(|p| p.join("Contents").exists() && !p.starts_with(dir));
     check!("the app goes to the Trash", there && !bundle.exists());
@@ -814,6 +845,8 @@ pub(super) fn uninstalling(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         std::fs::remove_dir_all(p).expect("out of the Trash");
     }
     copy(mtm, board, "Notes", &[&[(uti::TEXT, b"PRIVATISSIMO, troppo tardi")]]);
+    super::history::quit(mtm);
+    check!("the temporary history is left alone", !app().store().is_on_disk() && titles("troppo").len() == 1);
     app().apply(Settings::default());
     let left: Vec<_> = std::fs::read_dir(dir).expect("folder").flatten().map(|f| f.path()).collect();
     check!("only the settings are left", left == [history.as_path()]);

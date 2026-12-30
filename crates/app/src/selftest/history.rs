@@ -20,7 +20,7 @@ use objc2_app_kit::{
     NSAppearance, NSApplication, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSEventType, NSPasteboard,
     NSScrollView, NSTextField,
 };
-use objc2_foundation::{NSNotification, NSString, ns_string};
+use objc2_foundation::{NSNotification, NSObjectNSDelayedPerforming, NSString, ns_string};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
@@ -842,6 +842,232 @@ fn damage(dir: &Path, name: &str) {
     file.write_all_at(&[0xA5; 4096], (page - 1) * 4096).expect("damaged");
 }
 
+/// Only in a fresh self-test process. No menu, global shortcut or updater is started.
+pub(super) fn exit_process(mtm: MainThreadMarker, board: &NSPasteboard, restart: bool) -> ! {
+    app().apply(Settings { clear_on_quit: true, ..Settings::default() });
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"fisso")]]);
+    app().toggle_pin(&[newest()]);
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"via")]]);
+    assert_eq!(titles(""), ["fisso", "via"]);
+    // SAFETY: this process no longer needs its private pasteboard.
+    unsafe {
+        let _: () = msg_send![board, releaseGlobally];
+    }
+    if restart {
+        app().restart();
+        spin(mtm, 1.0);
+    } else {
+        NSApplication::sharedApplication(mtm).terminate(None);
+    }
+    panic!("the test process did not quit");
+}
+
+fn after_exit(restart: bool) -> usize {
+    let name = super::leftovers::new_name();
+    let dir = std::env::temp_dir().join(&name);
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child.args(["--self-test", "--quit-test", &name]);
+    if restart {
+        child.arg("--restart");
+    }
+    assert!(child.status().unwrap().success());
+    let store = Store::open(&dir.join("history.sqlite")).unwrap();
+    let rows = store.rows(&Query::default(), None).unwrap();
+    assert!(rows.first().is_some_and(|r| r.pinned));
+    drop(store);
+    super::leftovers::remove(&dir);
+    rows.len()
+}
+
+fn leave() {
+    // SAFETY: the observer takes one notification.
+    unsafe {
+        let news = NSNotification::notificationWithName_object(ns_string!("test"), None);
+        let _: () = msg_send![app(), leaving: &*news];
+    }
+    app().store().wait_for_writer(true).unwrap();
+}
+
+pub(super) fn quit(mtm: MainThreadMarker) {
+    super::QUIT.set(false);
+    NSApplication::sharedApplication(mtm).terminate(None);
+    assert!(super::QUIT.take());
+    leave();
+}
+
+pub(super) fn quitting(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    use super::QUIT;
+    check!("a real quit leaves only the pin", after_exit(false) == 1);
+    check!("a real restart for an update leaves both", after_exit(true) == 2);
+    let ns = NSApplication::sharedApplication(mtm);
+    let quit = || quit(mtm);
+    let text = |s: &str| copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+    unpin_all();
+    app().clear();
+    app().apply(Settings::default());
+    text("fisso");
+    let pin = newest();
+    app().toggle_pin(&[pin]);
+    text("via");
+    quit();
+    check!("by default quitting keeps everything", titles("") == ["fisso", "via"]);
+    app().apply(Settings { clear_on_quit: true, ..Settings::default() });
+    let aside = [1, 2].map(|n| dir.join(format!("history.damaged-{n}.sqlite")));
+    for file in &aside {
+        std::fs::write(file, "old").unwrap();
+    }
+    QUIT.set(false);
+    app().restart();
+    assert!(wait(mtm, &|| QUIT.take()));
+    leave();
+    check!("an update leaves the history alone", titles("") == ["fisso", "via"]);
+    quit();
+    check!("a subsequent quit keeps only pins", titles("") == ["fisso"] && !app().store().is_clearing());
+    check!("old damaged files stay", aside.iter().all(|f| f.exists()));
+    app().clear();
+    check!("manual clearing removes them", aside.iter().all(|f| !f.exists()));
+    app().open_panel(false);
+    app().delete(&[pin]);
+    quit();
+    app().close_panel();
+    check!("a deleted pin does not come back", app().store().clip(pin).unwrap().is_none());
+
+    text("primo");
+    let first = newest();
+    text("secondo");
+    app().use_in_turn(&[first, newest()], false, false);
+    quit();
+    let contents = board.stringForType(&NSString::from_str(uti::TEXT)).map(|s| s.to_string());
+    check!("the current clip stays on the pasteboard", contents.as_deref() == Some("primo") && titles("").is_empty());
+
+    text("resta");
+    meddle(dir, "CREATE TRIGGER refuse BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
+    ALERTS.take();
+    quit();
+    let history = dir.join("history.sqlite");
+    let reopened = Store::open(&history).unwrap();
+    check!("no alert or rollback after the mark", {
+        ALERTS.take().is_empty()
+            && titles("").is_empty()
+            && reopened.is_clearing()
+            && reopened.rows(&Query::default(), None).unwrap().is_empty()
+    });
+    drop(reopened);
+    text("nuovo");
+    app().clear();
+    let again = Store::open(&history).unwrap();
+    check!("a failed manual clear only gives back its own clips", {
+        ALERTS.take() == [tr().not_cleared]
+            && titles("") == ["nuovo"]
+            && again.rows(&Query::default(), None).unwrap().len() == 1
+    });
+    drop(again);
+    meddle(dir, "DROP TRIGGER refuse");
+    app().finish_erasing();
+
+    // Hold the writer lock through every cleanup attempt, including the last hidden row.
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    text("da togliere");
+    let deleted = newest();
+    app().toggle_pin(&[deleted]);
+    text("resta");
+    text(&format!("{}{}", "ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P61111"));
+    assert!(app().store().may_hold_hidden());
+    app().open_panel(false);
+    app().delete(&[deleted]);
+    let mut lock =
+        Command::new("/usr/bin/sqlite3").arg(&history).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    writeln!(lock.stdin.as_mut().unwrap(), "BEGIN IMMEDIATE;\n.print ready").unwrap();
+    let mut ready = String::new();
+    BufReader::new(lock.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+    assert_eq!(ready.trim(), "ready");
+    ALERTS.take();
+    let start = std::time::Instant::now();
+    quit();
+    let took = start.elapsed().as_secs_f64();
+    assert!(lock.wait().unwrap().success());
+    check!(format!("a locked history does not hold up shutdown ({took:.1} s)"), {
+        took < 10.0 && ALERTS.take().is_empty() && titles("resta") == ["resta"] && !app().store().is_clearing()
+    });
+    app().close_panel();
+    app().finish_erasing();
+    app().clear();
+
+    // A changed text, then a refusal with no other quit in sight.
+    use objc2_app_kit::NSApplicationTerminateReply;
+    let ask = |restart| -> NSApplicationTerminateReply {
+        if restart {
+            app().ask_to_restart();
+        }
+        // SAFETY: the delegate method takes the application and returns its reply.
+        unsafe { msg_send![app(), applicationShouldTerminate: &*ns] }
+    };
+    let changed = || {
+        app().new_text();
+        let e = app().editors().into_iter().find(|e| !e.is_closed()).unwrap();
+        e.text().setString(ns_string!("scritto"));
+        e
+    };
+    text("ancora");
+    QUIT.set(false);
+    let e = changed();
+    assert_eq!(ask(false), NSApplicationTerminateReply::TerminateLater);
+    press_in(mtm, e.window(), 53, "\u{1b}", NSEventModifierFlags::empty());
+    spin(mtm, 0.1);
+    check!("Keep Editing refuses the quit without clearing", !QUIT.get() && !e.asks() && titles("") == ["ancora"]);
+    e.window().close();
+
+    app().apply(Settings { paste_directly: true, ..app().settings() });
+    app().set_may_paste(true);
+    for update in [false, true] {
+        for gap in ["editing", "closed", "pasting"] {
+            text("ancora");
+            let editor = if gap == "pasting" {
+                assert!(app().use_clip(newest(), false, true) && app().is_pasting());
+                None
+            } else {
+                Some(changed())
+            };
+            QUIT.set(false);
+            assert_eq!(ask(update), NSApplicationTerminateReply::TerminateLater);
+            if gap == "closed" {
+                editor.as_ref().unwrap().window().close();
+            }
+            assert_eq!(ask(!update), NSApplicationTerminateReply::TerminateCancel);
+            // The self-test also cancels a TerminateNow, but records acceptance.
+            let second = QUIT.get();
+            if gap == "editing" {
+                editor.unwrap().window().close();
+            }
+            assert!(wait(mtm, &|| QUIT.take()));
+            spin(mtm, 0.1);
+            leave();
+            let restart = if second { !update } else { update };
+            check!(format!("the accepted request decides ({gap}, update first {update})"), {
+                second == (gap == "closed") && if restart { titles("") == ["ancora"] } else { titles("").is_empty() }
+            });
+        }
+    }
+    text("ancora");
+    let e = changed();
+    // SAFETY: Keep Editing takes one object, also during the modal wait.
+    unsafe {
+        let modes = objc2_foundation::NSArray::from_slice(&[objc2_foundation::NSRunLoopCommonModes]);
+        e.performSelector_withObject_afterDelay_inModes(objc2::sel!(keepEditing:), None, 0.1, &modes);
+    }
+    app().restart();
+    spin(mtm, 0.2);
+    assert!(!QUIT.get() && !e.asks());
+    e.window().close();
+    quit();
+    check!("a refused restart does not prevent a real quit", titles("").is_empty());
+    spin(mtm, 0.1);
+    QUIT.set(false);
+    app().apply(Settings::default());
+    app().clear();
+}
+
 /// A history that turns out to be damaged while the app is in use.
 pub(super) fn recovering(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -861,6 +1087,17 @@ pub(super) fn recovering(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path
     let before = ids();
     app().recover_if_damaged();
     check!("a good history is left alone", titles("") == clips && aside() == 0);
+    app().apply(Settings { clear_on_quit: true, ..usual.clone() });
+    app().open_settings();
+    let prefs = app().prefs().unwrap();
+    prefs.select_tab(2);
+    let window = prefs.window();
+    let button = find::<NSButton>(&window.contentView().unwrap())
+        .into_iter()
+        .find(|b| b.title().to_string() == tr().clear_on_quit)
+        .unwrap();
+    assert_eq!(button.state(), objc2_app_kit::NSControlStateValueOn);
+    meddle(dir, "UPDATE settings SET value = '0' WHERE key = 'clear_on_quit'");
     damage(dir, "clips");
     ALERTS.take();
     app().open_panel(false);
@@ -874,6 +1111,13 @@ pub(super) fn recovering(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path
     back.sort();
     check!("the clips are there again, the same ones", back == ["due", "tre", "uno"] && ids() == before);
     check!("the damaged file is kept, because their dates are lost", aside() == 1);
+    check!("recovery updates the box in the same window", {
+        app().prefs().is_some_and(|p| p.window() == window) && button.state() == objc2_app_kit::NSControlStateValueOff
+    });
+    if let Some(p) = app().prefs() {
+        p.window().close();
+    }
+    check!("a recovered opt-out applies to this quit too", !app().settings().clear_on_quit);
     check!("the settings are those in use", app().store().settings().is_ok_and(|s| s == usual));
     let mode = std::fs::metadata(dir.join("settings.json")).expect("a file").permissions().mode() & 0o777;
     let kept = settings_file::kept(dir);

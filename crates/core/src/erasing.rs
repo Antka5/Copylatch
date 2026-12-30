@@ -70,21 +70,23 @@ impl Store {
         } else {
             // One of them is wrong, and nobody can tell which. Better a clip that comes back
             // than one that is lost. With a full disk they stay as they are.
-            let _ = self.set_clearing(0);
+            let _ = self.set_clearing(0, false);
         }
         let sql = "SELECT id FROM clips WHERE fingerprint = ?1";
         self.leaving.set(self.db.query_row(sql, [LEAVING], |r| r.get(0)).optional()?.unwrap_or(0));
         Ok(())
     }
 
-    fn set_clearing(&self, last: i64) -> Result<()> {
+    fn set_clearing(&self, last: i64, quitting: bool) -> Result<()> {
         let last = i32::try_from(last).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, last))?;
         let tx = self.db.unchecked_transaction()?;
         tx.pragma_update(None, "application_id", last)?;
         if last == 0 {
             tx.execute("DELETE FROM settings WHERE key = ?1", [CLEARING])?;
         } else {
-            tx.execute("INSERT OR REPLACE INTO settings VALUES(?1, ?2)", params![CLEARING, last.to_string()])?;
+            // Older versions read both +42 and 42 as 42, also during recovery.
+            let mark = if quitting { format!("+{last}") } else { last.to_string() };
+            tx.execute("INSERT OR REPLACE INTO settings VALUES(?1, ?2)", params![CLEARING, mark])?;
         }
         tx.commit()?;
         self.clearing.set(last.into());
@@ -238,13 +240,30 @@ impl Store {
     /// Empties the history, keeping what is pinned: from now on nobody finds the other
     /// clips, and `clear_some` erases them. Damaged histories go too.
     pub fn start_clearing(&self) -> Result<()> {
+        self.begin_clear(true)
+    }
+
+    /// A damaged file may have the only copy of a pin. Only a manual clear removes it.
+    pub fn clear_on_quit(&self) -> Result<()> {
+        self.begin_clear(false)
+    }
+
+    fn begin_clear(&self, remove_damaged: bool) -> Result<()> {
         // First, and whatever happens to the rest: it works also with a full disk.
         let hidden = self.let_go_all();
         let unfinished = self.path().map_or(Ok(()), remove_unfinished);
-        let damaged = self.delete_damaged(i64::MAX);
+        let damaged = if remove_damaged { self.delete_damaged(i64::MAX) } else { Ok(()) };
+        self.previous_clear.set(None);
         let started = self.with_reserve(|| {
+            let previous = self.clearing.get();
+            let automatic = previous > 0
+                && self.db.query_row("SELECT value LIKE '+%' FROM settings WHERE key = ?1", [CLEARING], |r| {
+                    r.get::<_, bool>(0)
+                })?;
             let last = self.db.query_row("SELECT COALESCE(MAX(id), 0) FROM clips", [], |r| r.get(0))?;
-            self.set_clearing(last)
+            self.set_clearing(last, !remove_damaged)?;
+            self.previous_clear.set(Some((previous, automatic)));
+            Ok(())
         });
         self.noting(started)?;
         hidden.and(unfinished).and(damaged)
@@ -274,7 +293,7 @@ impl Store {
         if self.with_reserve(|| self.reclaim_some())? {
             return Ok(true);
         }
-        self.with_reserve(|| self.set_clearing(0))?;
+        self.with_reserve(|| self.set_clearing(0, false))?;
         self.make_reserve();
         Ok(false)
     }
@@ -283,10 +302,11 @@ impl Store {
         self.clearing.get() > 0
     }
 
-    /// Gives back what is not erased yet.
+    /// A failed manual clear cannot undo a previous clear, even after a restart.
     pub fn stop_clearing(&self) -> Result<()> {
-        self.clearing.set(0);
-        self.set_clearing(0)
+        let Some((last, quitting)) = self.previous_clear.take() else { return Ok(()) };
+        self.clearing.set(last);
+        self.set_clearing(last, quitting)
     }
 
     /// The same as `start_clearing`, to the end. Returns how many clips there were.

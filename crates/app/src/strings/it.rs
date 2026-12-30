@@ -240,6 +240,8 @@ pub const STRINGS: Strings = Strings {
     keep_files: "Conserva i file",
     use_at_most: "Spazio massimo",
     limits_note: "I nuovi limiti valgono dopo qualche minuto. Gli elementi fissati restano sempre.",
+    clear_on_quit: "Cancella la cronologia quando esci",
+    clear_on_quit_note: "Anche con logout, riavvio o spegnimento, ma non quando un aggiornamento riavvia Copylatch. Gli elementi fissati restano. Una cronologia molto lunga può restare sul disco fino alla prossima apertura.",
     in_use: "In uso",
     clips: |n, size| if n == 1 { format!("1 elemento, {size}") } else { format!("{n} elementi, {size}") },
     one_day: "1 giorno",

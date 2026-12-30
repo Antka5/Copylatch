@@ -100,7 +100,7 @@ type OnFlush = Box<dyn Fn(&Path) -> Option<i32>>;
 
 thread_local! {
     pub static ARRIVAL_SELECTION_NOTICE: Cell<bool> = const { Cell::new(false) };
-    /// The last hidden window presented with a request for the keyboard.
+    /// The last window presented with a request for the keyboard.
     pub static KEYBOARD_REQUEST: Cell<isize> = const { Cell::new(0) };
 }
 

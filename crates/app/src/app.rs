@@ -3576,11 +3576,14 @@ pub fn several_clips(done: &str, count: usize) -> String {
 /// Shows a window. The self-tests keep theirs out of the way, unless asked not to.
 pub fn present(window: &NSWindow, take_keyboard: bool) {
     #[cfg(feature = "self-test")]
-    if crate::selftest::hide(window) {
+    {
+        // Also when the windows of the test can be seen.
         if take_keyboard {
             crate::selftest::KEYBOARD_REQUEST.set(window.windowNumber());
         }
-        return;
+        if crate::selftest::hide(window) {
+            return;
+        }
     }
     if take_keyboard {
         window.makeKeyAndOrderFront(None);

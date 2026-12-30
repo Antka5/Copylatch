@@ -124,6 +124,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "存储图片…",
     share: "共享…",
     never_save_from: |app| format!("不再存储来自“{app}”的内容"),
+    never_and_delete: |app| format!("不再存储来自“{app}”的内容并删除该应用中未置顶的历史项目"),
+    past_question: "也要删除历史记录中已有的项目吗？",
+    past_detail: |clips, apps| format!("{clips}上次复制自{apps}。"),
     delete: "删除",
 
     edit: "编辑…",
@@ -142,6 +145,9 @@ pub const STRINGS: Strings = Strings {
 
     stop_one_by_one: "停止逐个粘贴",
     open_history: "打开历史记录",
+    delete_last: "删除最近的记录",
+    last_question: |n| format!("删除过去 {n} 分钟内复制或使用过的项目吗？"),
+    nothing_lately: |n| format!("过去 {n} 分钟内没有可删除的项目"),
     clear_history: "清除历史记录…",
     about_copylatch: "关于 Copylatch",
     open_settings: "设置…",

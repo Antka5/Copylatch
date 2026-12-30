@@ -139,6 +139,9 @@ pub struct Strings {
     pub save_image: &'static str,
     pub share: &'static str,
     pub never_save_from: fn(&str) -> String,
+    pub never_and_delete: fn(&str) -> String,
+    pub past_question: &'static str,
+    pub past_detail: fn(&str, &str) -> String,
     pub delete: &'static str,
 
     pub edit: &'static str,
@@ -157,6 +160,9 @@ pub struct Strings {
 
     pub stop_one_by_one: &'static str,
     pub open_history: &'static str,
+    pub delete_last: &'static str,
+    pub last_question: fn(i64) -> String,
+    pub nothing_lately: fn(i64) -> String,
     pub clear_history: &'static str,
     pub about_copylatch: &'static str,
     pub open_settings: &'static str,

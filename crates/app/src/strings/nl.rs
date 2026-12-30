@@ -126,6 +126,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "Bewaar afbeelding…",
     share: "Deel…",
     never_save_from: |app| format!("Bewaar nooit uit {app}"),
+    never_and_delete: |app| format!("Bewaar nooit uit {app} en verwijder de niet-vastgemaakte onderdelen van deze app"),
+    past_question: "Ook verwijderen wat al in de geschiedenis staat?",
+    past_detail: |clips, apps| format!("Voor het laatst gekopieerd uit {apps}: {clips}."),
     delete: "Verwijder",
 
     edit: "Wijzig…",
@@ -144,6 +147,9 @@ pub const STRINGS: Strings = Strings {
 
     stop_one_by_one: "Stop met een voor een plakken",
     open_history: "Open geschiedenis",
+    delete_last: "Verwijder de laatste",
+    last_question: |n| format!("Onderdelen verwijderen die in de afgelopen {n} minuten zijn gekopieerd of gebruikt?"),
+    nothing_lately: |n| format!("Geen onderdelen om te verwijderen uit de afgelopen {n} minuten"),
     clear_history: "Wis geschiedenis…",
     about_copylatch: "Over Copylatch",
     open_settings: "Instellingen…",

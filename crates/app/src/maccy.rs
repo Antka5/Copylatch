@@ -144,7 +144,10 @@ impl Import {
                 let stored = app().store_mut().import(&clips, Retention::from(&settings).max_bytes);
                 clips.into_iter().for_each(free);
                 match stored {
-                    Ok((new, over)) => {
+                    Ok((new, over, pinned)) => {
+                        for id in pinned {
+                            app().not_deleted(id);
+                        }
                         if let Some(r) = self.running.borrow_mut().as_mut() {
                             r.new += new;
                             r.left.private += left.private;
@@ -307,7 +310,7 @@ fn prepare(mut found: Found, names: &mut HashMap<String, Option<String>>) -> Ite
 }
 
 /// As macOS shows it. Nothing for an app that is no longer there.
-fn app_name(id: &str) -> Option<String> {
+pub(crate) fn app_name(id: &str) -> Option<String> {
     let app = NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(id))?;
     let name = NSFileManager::defaultManager().displayNameAtPath(&*app.path()?).to_string();
     Some(name.strip_suffix(".app").map(String::from).unwrap_or(name))

@@ -369,13 +369,13 @@ impl Store {
     /// Stores some clips of Maccy, all of them or none. One that is here already stays as it is,
     /// and gets the pin and the name if it had none. With `most` bytes of unpinned clips there is
     /// no room for more: those already here never leave it to these. Returns how many are new,
-    /// and how many did not fit.
-    pub fn import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64)> {
+    /// how many did not fit and which clips got a pin.
+    pub fn import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
         let r = self.try_import(clips, most);
         self.noting(r)
     }
 
-    fn try_import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64)> {
+    fn try_import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
         // The space kept for erasing is not for this.
         if self.is_full() {
             return Err(disk_error(ErrorKind::StorageFull.into()));
@@ -385,7 +385,7 @@ impl Store {
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let sum = format!("SELECT COALESCE(SUM(bytes), 0) FROM clips WHERE pin IS NULL AND {there}");
         let mut used: i64 = tx.query_row(&sum, [], |r| r.get(0))?;
-        let (mut new, mut over) = (0, 0);
+        let (mut new, mut over, mut pinned) = (0, 0, Vec::new());
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
             forget_cleared(&tx, print, clearing)?;
@@ -406,7 +406,9 @@ impl Store {
                 }
             };
             if f.pinned {
-                pin(&tx, id, &there)?;
+                if pin(&tx, id, &there)? {
+                    pinned.push(id);
+                }
                 let named = "SELECT name IS NOT NULL FROM clips WHERE id = ?1";
                 if let Some(name) = &f.name
                     && !tx.query_row(named, [id], |r| r.get(0))?
@@ -416,7 +418,7 @@ impl Store {
             }
         }
         tx.commit()?;
-        Ok((new, over))
+        Ok((new, over, pinned))
     }
 }
 

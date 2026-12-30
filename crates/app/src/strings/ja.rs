@@ -124,6 +124,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "画像を保存…",
     share: "共有…",
     never_save_from: |app| format!("“{app}”からは保存しない"),
+    never_and_delete: |app| format!("“{app}”からは保存せず、固定していないこのアプリの項目を削除"),
+    past_question: "履歴にある項目も削除しますか？",
+    past_detail: |clips, apps| format!("{clips}の最後のコピー元は{apps}です。"),
     delete: "削除",
 
     edit: "編集…",
@@ -142,6 +145,9 @@ pub const STRINGS: Strings = Strings {
 
     stop_one_by_one: "順番にペーストするのをやめる",
     open_history: "履歴を開く",
+    delete_last: "直近の履歴を削除",
+    last_question: |n| format!("過去{n}分間にコピーまたは使用した項目を削除しますか？"),
+    nothing_lately: |n| format!("過去{n}分間に削除できる項目はありません"),
     clear_history: "履歴を消去…",
     about_copylatch: "Copylatchについて",
     open_settings: "設定…",

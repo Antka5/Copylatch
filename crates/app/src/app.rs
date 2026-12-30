@@ -6,7 +6,7 @@ use crate::editor::{self, Editor};
 use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
 use crate::maccy::Import;
-use crate::panel::{Change, Panel};
+use crate::panel::{Change, Notice, Panel};
 use crate::pasteboard::{self, Give, Origin};
 use crate::prefs::Prefs;
 use crate::queue::Queue;
@@ -25,7 +25,7 @@ use copylatch_core::classify::is_image;
 use copylatch_core::secrets::{self, Secret};
 use copylatch_core::settings::Shortcut;
 use copylatch_core::several::Separator;
-use copylatch_core::store::Thumbnail;
+use copylatch_core::store::{Candidate, Thumbnail};
 use copylatch_core::{
     Arrangement, Capture, Clip, Hotkey, Keep, Kind, Look, Recovered, Representation, Retention, Settings, Store, Sum,
     Together, several, text, uti,
@@ -145,18 +145,26 @@ enum Undo {
     /// Clips that got a pin and went under the folded title, out of sight.
     Pinned(Vec<i64>),
     /// An app whose copies are no longer saved.
-    /// Its hidden clips go with it, and are out of the list too.
-    Ignored { id: String, name: String, hidden: Vec<i64> },
+    /// Its hidden clips go with it, and optionally the ordinary ones.
+    Ignored { id: String, name: String, gone: Vec<i64> },
 }
 
 impl Undo {
     /// What the footer says of it.
-    fn said(&self) -> String {
-        match self {
+    fn said(&self) -> Notice {
+        let text = match self {
             Undo::Deleted(ids) => several_clips(tr().did_delete, ids.len()),
             Undo::Pinned(ids) => several_clips(tr().did_pin, ids.len()),
-            Undo::Ignored { name, .. } => (tr().did_ignore)(name),
-        }
+            Undo::Ignored { name, gone, .. } => {
+                let app = (tr().did_ignore)(name);
+                if !gone.is_empty() {
+                    let deleted = several_clips(tr().did_delete, gone.len());
+                    return Notice { text: format!("{app}. {deleted}"), short: Some(deleted) };
+                }
+                app
+            }
+        };
+        Notice { text, short: None }
     }
 }
 
@@ -260,8 +268,10 @@ pub struct Ivars {
     asking_to_notify: Cell<bool>,
     /// What it said the last time.
     refuses_to_notify: Cell<bool>,
-    /// When to try again, if nothing closes before.
+    /// A paste already on its way comes first.
     erase_after: Cell<Instant>,
+    /// A disk failure delays retries only until an erasure succeeds.
+    retry_after: Cell<Instant>,
     /// Since when the app in front is there.
     in_front: Cell<Moment>,
     /// How many times we pressed ⌘V, and when. In the self-tests, when somebody did.
@@ -426,6 +436,28 @@ define_class!(
             // It would cover the answer, which comes in a window of its own.
             self.close_panel();
             self.ivars().updates.check(true);
+        }
+
+        #[unsafe(method(deleteLast:))]
+        fn delete_last(&self, item: &NSMenuItem) {
+            let minutes = item.tag() as i64;
+            if !LAST_MINUTES.contains(&minutes) {
+                return;
+            }
+            self.close_panel();
+            self.finish_deleting();
+            let front = self.ivars().front.borrow().clone();
+            self.check_pasteboard(front);
+            // One deadline for all of them.
+            self.wait_for_copies(Duration::from_secs(1), |r| r.wanted);
+            self.take_answers();
+            let now = system::now();
+            let found = self.store().lately(now - minutes * 60_000, now);
+            let mtm = self.mtm();
+            match found {
+                Ok(chosen) => self.ask_deletion(chosen, |n| Some(last_question(mtm, minutes, n))),
+                Err(e) => self.alert(&not_cleared(mtm, &e.to_string())),
+            }
         }
 
         #[unsafe(method(clearHistory:))]
@@ -822,6 +854,7 @@ impl App {
             asking_to_notify: Cell::default(),
             refuses_to_notify: Cell::default(),
             erase_after: Cell::new(Instant::now()),
+            retry_after: Cell::new(Instant::now()),
             in_front: Cell::new(Moment::now()),
             pressed: Cell::new(None),
             chosen_in: Cell::new(None),
@@ -2240,7 +2273,7 @@ impl App {
         }
         v.pastes.set(v.pastes.get() + 1);
         // The paste comes first.
-        v.erase_after.set(v.erase_after.get().max(Instant::now() + Duration::from_secs_f64(PASTED_AFTER)));
+        v.erase_after.set(Instant::now() + Duration::from_secs_f64(PASTED_AFTER));
         v.pasting.set(Some(count));
         // The app behind needs a moment to get the keyboard back. Also while macOS waits to
         // quit.
@@ -2272,12 +2305,50 @@ impl App {
         }
     }
 
-    /// Takes clips out of the list. They are erased once the panel has closed, and until
-    /// then they can come back.
-    pub fn delete(&self, ids: &[i64]) {
+    fn forget_notification(&self, ids: &[i64]) {
         if self.ivars().notified.get().is_some_and(|id| ids.contains(&id)) {
             self.end_notification();
         }
+    }
+
+    /// The number in the question is a snapshot. Later arrivals cannot join it.
+    pub fn ask_deletion(&self, mut chosen: Vec<Candidate>, question: impl FnOnce(usize) -> Option<Retained<NSAlert>>) {
+        let deleted = self.deleted();
+        chosen.retain(|c| !deleted.contains(&c.id));
+        let Some(alert) = question(chosen.len()) else { return };
+        if chosen.is_empty() {
+            return self.alert(&alert);
+        }
+        let yes = if self.live() {
+            in_front_while(self.mtm(), || alert.runModal()) == NSAlertFirstButtonReturn
+        } else {
+            #[cfg(feature = "self-test")]
+            {
+                crate::selftest::answer_deletion(&alert)
+            }
+            #[cfg(not(feature = "self-test"))]
+            {
+                false
+            }
+        };
+        if yes {
+            // A shortcut can reopen the panel during the question. A confirmed
+            // deletion must never become an action in that panel's undo list.
+            self.close_panel();
+            self.finish_deleting();
+            let ids = self.store().unchanged(&chosen);
+            match ids {
+                Ok(ids) if !ids.is_empty() => self.delete(&ids),
+                Ok(_) => {}
+                Err(e) => self.alert(&not_cleared(self.mtm(), &e.to_string())),
+            }
+        }
+    }
+
+    /// Takes clips out of the list. They are erased once the panel has closed, and until
+    /// then they can come back.
+    pub fn delete(&self, ids: &[i64]) {
+        self.forget_notification(ids);
         if self.with_panel(|_| ()).is_none() {
             // Nowhere to undo it from.
             self.ivars().to_erase.borrow_mut().extend(ids);
@@ -2336,7 +2407,7 @@ impl App {
             if deleting {
                 self.set_trouble(Trouble::Erasing, more.is_none());
                 if more.is_none() {
-                    v.erase_after.set(Instant::now() + ERASE_AGAIN_AFTER);
+                    v.retry_after.set(Instant::now() + ERASE_AGAIN_AFTER);
                 }
             }
             if more != Some(true) || start.elapsed() >= longest {
@@ -2364,6 +2435,12 @@ impl App {
         check("cannot forget the hidden clips", v.store.borrow().let_go(&ids));
         let gone = check("cannot delete a clip", v.store.borrow().erase_some(&ids))?;
         v.to_erase.borrow_mut().retain(|id| !ids[..gone].contains(id));
+        // The settings say how much is in use, and may be open.
+        if gone == ids.len()
+            && let Some(p) = v.prefs.borrow().as_ref()
+        {
+            p.refresh();
+        }
         let gone: HashSet<String> = ids[..gone].iter().map(i64::to_string).collect();
         self.remove_dragged(|f| gone.contains(&*f.file_name().to_string_lossy()));
         Some(gone.len() < ids.len() || v.store.borrow().is_clearing() || v.purging.get())
@@ -2386,7 +2463,8 @@ impl App {
     pub fn erase_if_due(&self, now: Instant) {
         let v = self.ivars();
         let busy = !v.to_erase.borrow().is_empty() || v.store.borrow().is_clearing() || v.purging.get();
-        if busy && now >= v.erase_after.get() {
+        let retry = v.troubles.has(Trouble::Erasing) && now < v.retry_after.get();
+        if busy && !retry && now >= v.erase_after.get() {
             self.erase();
         }
     }
@@ -2401,7 +2479,7 @@ impl App {
     pub fn deleted(&self) -> HashSet<i64> {
         let undo = self.ivars().undo.borrow();
         let deleted = undo.iter().flat_map(|u| match u {
-            Undo::Deleted(ids) | Undo::Ignored { hidden: ids, .. } => &ids[..],
+            Undo::Deleted(ids) | Undo::Ignored { gone: ids, .. } => &ids[..],
             Undo::Pinned(_) => &[],
         });
         deleted.chain(self.ivars().to_erase.borrow().iter()).copied().collect()
@@ -2411,7 +2489,7 @@ impl App {
     fn show_undo(&self) {
         let said = self.ivars().undo.borrow().last().map(Undo::said);
         if let Some(said) = said {
-            self.with_panel(|p| p.show_notice(&said, (tr().undo, sel!(undoLast:))));
+            self.with_panel(|p| p.show_notice(said));
         }
     }
 
@@ -2438,11 +2516,11 @@ impl App {
         match last {
             Undo::Deleted(ids) => bring_back(&ids, tr().did_restore),
             Undo::Pinned(ids) => bring_back(&ids, tr().did_unpin),
-            Undo::Ignored { id, name, hidden } => {
+            Undo::Ignored { id, name, gone } => {
                 let mut s = self.settings();
                 s.ignored_apps.retain(|a| *a != id);
                 self.apply(s);
-                if !hidden.is_empty() {
+                if !gone.is_empty() {
                     self.with_panel(Panel::reload);
                 }
                 voice::say(|| format!("{}, {name}", tr().did_restore));
@@ -2453,13 +2531,13 @@ impl App {
     }
 
     /// Copied again or changed, a clip is not to be erased any more.
-    fn not_deleted(&self, id: i64) {
+    pub fn not_deleted(&self, id: i64) {
         self.ivars().to_erase.borrow_mut().remove(&id);
         let mut undo = self.ivars().undo.borrow_mut();
         undo.retain_mut(|u| {
             let (ids, ends) = match u {
                 Undo::Deleted(ids) => (ids, true),
-                Undo::Ignored { hidden, .. } => (hidden, false),
+                Undo::Ignored { gone, .. } => (gone, false),
                 Undo::Pinned(_) => return true,
             };
             ids.retain(|i| *i != id);
@@ -2470,7 +2548,8 @@ impl App {
         drop(undo);
         self.collection_changed();
         self.with_panel(|p| p.correct_notice(last));
-        if self.ivars().to_erase.borrow().is_empty() {
+        let v = self.ivars();
+        if v.troubles.has(Trouble::Erasing) && v.to_erase.borrow().is_empty() && !v.store.borrow().is_clearing() {
             self.set_trouble(Trouble::Erasing, false);
         }
     }
@@ -2628,19 +2707,32 @@ impl App {
     }
 
     /// The same from the panel, where nothing else would show it and it can be undone.
-    pub fn never_save_from(&self, id: &str, name: &str) {
+    pub fn never_save_from(&self, id: &str, name: &str, past: bool) {
         if self.ignores(id) {
             return;
         }
+        let clips = self.store().hidden_from(id).and_then(|mut hidden| {
+            if past {
+                hidden.extend(self.store().last_from(id)?.into_iter().map(|c| c.id));
+            }
+            Ok(hidden)
+        });
+        let Some(mut gone) = check("cannot read the clips of an app", clips) else {
+            return self.not_done(tr().change_not_saved);
+        };
+        let deleted = self.deleted();
+        gone.retain(|i| !deleted.contains(i));
         self.ignore_app(id);
-        let hidden = check("cannot read the hidden clips", self.store().hidden_from(id)).unwrap_or_default();
-        let gone = !hidden.is_empty();
-        self.ivars().undo.borrow_mut().push(Undo::Ignored { id: id.into(), name: name.into(), hidden });
-        if gone {
+        self.forget_notification(&gone);
+        let changed = !gone.is_empty();
+        let action = Undo::Ignored { id: id.into(), name: name.into(), gone };
+        voice::say(|| format!("{}. {}", action.said().text, tr().undo_hint));
+        self.ivars().undo.borrow_mut().push(action);
+        self.collection_changed();
+        if changed {
             self.with_panel(|p| p.change(Change::Done));
         }
         self.show_undo();
-        voice::say(|| format!("{}. {}", (tr().did_ignore)(name), tr().undo_hint));
     }
 
     pub fn ignores(&self, id: &str) -> bool {
@@ -3397,6 +3489,12 @@ impl App {
             let pause = self.add_item(&menu, tr().pause, "pause.circle", sel!(pause:));
             pause.setSubmenu(Some(&self.pause_menu()));
         }
+        let last = self.add_item(&menu, tr().delete_last, "clock.arrow.circlepath", sel!(deleteLast:));
+        let times = NSMenu::new(self.mtm());
+        for n in LAST_MINUTES {
+            self.add_item(&times, &(tr().minutes)(n), "", sel!(deleteLast:)).setTag(n as isize);
+        }
+        last.setSubmenu(Some(&times));
         self.add_item(&menu, tr().clear_history, "trash", sel!(clearHistory:));
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         self.add_app_items(&menu);
@@ -3562,6 +3660,7 @@ impl App {
     #[cfg(feature = "self-test")]
     pub fn set_erase_due(&self) {
         self.ivars().erase_after.set(Instant::now());
+        self.ivars().retry_after.set(Instant::now());
     }
 
     #[cfg(feature = "self-test")]
@@ -3733,6 +3832,19 @@ pub fn settings_alert(mtm: MainThreadMarker) -> Retained<NSAlert> {
 
 pub fn not_cleared(mtm: MainThreadMarker, why: &str) -> Retained<NSAlert> {
     alert(mtm, tr().not_cleared, tr().not_cleared_detail, Some(why))
+}
+
+const LAST_MINUTES: [i64; 3] = [5, 15, 60];
+
+pub fn last_question(mtm: MainThreadMarker, minutes: i64, count: usize) -> Retained<NSAlert> {
+    let t = tr();
+    if count == 0 {
+        return alert(mtm, &(t.nothing_lately)(minutes), "", None);
+    }
+    let detail = format!("{}. {}", (t.found)(count as u64), t.clear_detail);
+    let alert = alert(mtm, &(t.last_question)(minutes), &detail, None);
+    add_answers(&alert, t.delete, t.cancel, true);
+    alert
 }
 
 pub fn clear_question(mtm: MainThreadMarker) -> Retained<NSAlert> {

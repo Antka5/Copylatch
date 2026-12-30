@@ -122,6 +122,9 @@ pub const STRINGS: Strings = Strings {
     save_image: "Salvar Imagem…",
     share: "Compartilhar…",
     never_save_from: |app| format!("Nunca Salvar de {app}"),
+    never_and_delete: |app| format!("Nunca Salvar de {app} e Apagar os Itens Não Fixados Desse App"),
+    past_question: "Apagar também o que já está no histórico?",
+    past_detail: |clips, apps| format!("A última cópia de {clips} veio de {apps}."),
     delete: "Apagar",
 
     edit: "Editar…",
@@ -140,6 +143,9 @@ pub const STRINGS: Strings = Strings {
 
     stop_one_by_one: "Parar de Colar Um por Um",
     open_history: "Abrir Histórico",
+    delete_last: "Apagar os Últimos",
+    last_question: |n| format!("Apagar os itens copiados ou usados nos últimos {n} minutos?"),
+    nothing_lately: |n| format!("Nenhum item para apagar nos últimos {n} minutos"),
     clear_history: "Limpar Histórico…",
     about_copylatch: "Sobre o Copylatch",
     open_settings: "Ajustes…",

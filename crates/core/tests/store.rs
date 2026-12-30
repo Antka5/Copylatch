@@ -2170,3 +2170,54 @@ fn cancelling_a_second_clear_restores_the_first_mark() {
     drop(s);
     assert_eq!((visible, ids(&Store::open(&path).unwrap(), "")), (vec![new], vec![new]));
 }
+
+#[test]
+fn only_unchanged_unpinned_clips_from_the_last_app_go() {
+    let mut s = Store::in_memory().unwrap();
+    let a = text(&mut s, "uno", 1);
+    let b = text(&mut s, "due", 2);
+    let c = text(&mut s, "tre", 3);
+    let d = text(&mut s, "quattro", 4);
+    let e = text(&mut s, "cinque", 5);
+    s.set_pinned(a, true).unwrap();
+    add(&mut s, uti::TEXT, b"due", "Notes", 6);
+    let chosen = s.last_from("com.example.safari").unwrap();
+    assert_eq!(chosen.len(), 3);
+    assert_eq!(s.unchanged(&s.last_from("com.example.notes").unwrap()).unwrap(), [b]);
+    s.touch(c, 9).unwrap();
+    s.set_pinned(d, true).unwrap();
+    text(&mut s, "sei", 10);
+    assert_eq!(s.unchanged(&chosen).unwrap(), [e]);
+    assert_eq!(text(&mut s, "cinque", 5), e);
+    assert!(s.unchanged(&chosen).unwrap().is_empty());
+}
+
+#[test]
+fn a_text_edited_during_the_question_stays() {
+    let mut s = Store::in_memory().unwrap();
+    let [edited, other] = [("uno", 1), ("due", 2)].map(|(t, at)| text(&mut s, t, at));
+    let chosen = s.lately(1, 3).unwrap();
+    let (new, kind) = clip(uti::TEXT, b"uno e mezzo", "Safari");
+    assert!(s.rewrite(edited, &new, kind).unwrap());
+    assert_eq!(s.unchanged(&chosen).unwrap(), [other]);
+}
+
+#[test]
+fn lately_includes_both_ends_and_a_recent_use_but_no_pin_or_future() {
+    let mut s = Store::in_memory().unwrap();
+    let [old, used, from, pin, to, future] = [1, 2, 3, 4, 5, 6].map(|at| text(&mut s, &at.to_string(), at));
+    s.touch(used, 4).unwrap();
+    s.set_pinned(pin, true).unwrap();
+    let chosen = s.lately(3, 5).unwrap();
+    let mut ids = s.unchanged(&chosen).unwrap();
+    ids.sort_unstable();
+    assert_eq!(ids, [used, from, to]);
+    s.touch(old, 4).unwrap();
+    s.touch(future, 4).unwrap();
+    s.touch(used, 6).unwrap();
+    s.set_pinned(from, true).unwrap();
+    assert_eq!(s.unchanged(&chosen).unwrap(), [to]);
+    s.start_clearing().unwrap();
+    assert!(s.lately(1, 6).unwrap().is_empty());
+    assert!(s.unchanged(&chosen).unwrap().is_empty());
+}

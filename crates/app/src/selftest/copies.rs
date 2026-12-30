@@ -1317,13 +1317,13 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
     text(&one);
     let hidden = first().expect("a clip").id;
     open();
-    app().never_save_from("com.apple.Terminal", "Terminal");
+    app().never_save_from("com.apple.Terminal", "Terminal", false);
     check!("never save takes it from the list, and not the others", {
         app().deleted().contains(&hidden) && app().with_panel(|p| p.count()) == Some(1)
     });
     press(mtm, 6, "z", command);
     check!("undo brings it back", app().deleted().is_empty() && app().with_panel(|p| p.count()) == Some(2));
-    app().never_save_from("com.apple.Terminal", "Terminal");
+    app().never_save_from("com.apple.Terminal", "Terminal", false);
     app().close_panel();
     check!("without it, it is gone", {
         wait(mtm, &|| app().store().clip(hidden).expect("read").is_none()) && count() == 1

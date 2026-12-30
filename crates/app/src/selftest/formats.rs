@@ -302,6 +302,19 @@ pub(super) fn plain_first(mtm: MainThreadMarker, board: &NSPasteboard) {
     );
     assert!(settings_file::apply(&HashMap::from([("paste_directly".into(), "0".into())])).is_ok());
     check!("an older settings file keeps the current value", choose(link, &|| enter(none)) && gives(plain));
+    let shape: Item<'_> = &[(uti::HTML, br#"<span data-buffer="<!--(figma)AA==(/figma)-->"></span>"#)];
+    let button: Item<'_> = &[(uti::TEXT, b"Buy"), (uti::HTML, shape[0].1)];
+    for remove in [false, true] {
+        settings(remove, false);
+        for design in [shape, button] {
+            let id = add(design);
+            add(&[(uti::TEXT, b"Something else")]);
+            check!("choosing a Figma object keeps its HTML", choose(id, &|| enter(none)) && gives(design));
+            if !remove && design == button {
+                check!("Shift gives the words alone", choose(id, &|| enter(shift)) && gives(&button[..1]));
+            }
+        }
+    }
     app().clear();
     app().apply(before);
     app().set_language(language);

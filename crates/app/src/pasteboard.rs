@@ -1,7 +1,7 @@
 //! Reading and writing the system pasteboard.
 
 use crate::queue::Promise;
-use copylatch_core::classify::{html_words, is_image};
+use copylatch_core::classify::{html_words, is_design, is_image};
 use copylatch_core::{Capture, Representation, uti};
 use objc2::AnyThread;
 use objc2::rc::Retained;
@@ -148,6 +148,13 @@ fn without_format(reps: &[Representation]) -> Cow<'_, [Representation]> {
 
     let mut given = Vec::new();
     for item in reps.chunk_by(|a, b| a.item == b.item) {
+        if item.iter().any(is_design) {
+            if item.len() == reps.len() {
+                return Cow::Borrowed(reps);
+            }
+            given.extend_from_slice(item);
+            continue;
+        }
         let text = item.iter().find(|r| r.uti == uti::TEXT);
         let invalid = text.is_some_and(|r| std::str::from_utf8(&r.data).is_err());
         let words = if text.is_none() || invalid { unformatted(item) } else { None };

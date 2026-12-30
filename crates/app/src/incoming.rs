@@ -89,9 +89,7 @@ pub struct Copy {
 impl Copy {
     /// Frees it, and gives the memory back to macOS.
     pub fn free(self) {
-        let large: Vec<usize> = self.capture.reps.iter().map(|r| r.data.len()).filter(|n| *n >= LARGE).collect();
-        drop(self);
-        large.into_iter().for_each(system::give_back);
+        self.capture.reps.into_iter().for_each(|r| free(r.data));
     }
 }
 
@@ -232,10 +230,8 @@ pub fn paged_now(board: &NSPasteboard, count: isize) -> Option<Vec<usize>> {
 }
 
 pub fn free(data: Vec<u8>) {
-    let size = data.len();
-    drop(data);
-    if size >= LARGE {
-        system::give_back(size);
+    if data.len() >= LARGE {
+        system::free_large(data);
     }
 }
 

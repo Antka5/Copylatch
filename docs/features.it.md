@@ -14,6 +14,7 @@
 - **Filtra** per testo, immagini, link e file, oppure con `app:safari` e `tipo:immagini` nella ricerca.
 - **Cerca per giorno:** il calendario in fondo alla ricerca ha un menu con oggi, ieri, gli ultimi 7 e gli ultimi 30 giorni. Puoi anche scrivere una data, come `data:24/12`, e aggiungere altre parole.
 - **Testi tuoi:** con ⌘N ne scrivi uno nuovo, come una risposta che mandi spesso. Se vuoi gli dai un nome, e resta tra gli elementi fissati, pronto da incollare.
+- **Torna al suo posto.** Hai trovato ciò che cercavi? ⌘L svuota la ricerca e mostra quell'elemento nella lista completa, fra quelli prima e dopo. La lista segue l'ultimo uso, quindi un elemento che hai incollato di nuovo sta accanto a ciò che hai usato in quel momento. Quelli fissati si vedono tra i fissati.
 - **Dà un nome alle cose.** Con ⌘R un elemento diventa «IBAN» o «Indirizzo ufficio», e la lista lo mostra al posto delle prime parole. La ricerca trova sia il nome sia il contenuto, e ciò che incolli non cambia.
 - **Dice da dove viene una copia:** app, data, numero di copie e, quando il browser lo comunica, il sito.
 - **Colori.** Il codice di un colore, come `#FF8800`, mostra il suo colore nell'elenco, e più grande nell'anteprima.
@@ -79,6 +80,7 @@
 | ⌘N | Scrive un nuovo testo. Nella sua finestra ⌘↩ o ⌘S lo salva e lo fissa |
 | ⌘P | Fissa o non fissa più, anche più elementi |
 | ⌘R | Rinomina. ↩ conserva il nome, ⎋ no, e un nome vuoto fa tornare il titolo |
+| ⌘L | Con una ricerca o un filtro, mostra l'elemento selezionato al suo posto nella lista completa |
 | ⌥⌘↑ ⌥⌘↓ | Sposta su o giù un elemento fissato |
 | ← | Su un elemento fissato, nasconde quelli fissati sotto il loro titolo. Lì → o ↩ li mostra di nuovo |
 | ⌘S | Salva l'immagine |

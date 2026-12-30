@@ -118,6 +118,7 @@ pub const STRINGS: Strings = Strings {
     paste_and_delete: "ペーストして削除",
     copy_and_delete: "コピーして削除",
     rename: "名称変更",
+    show_in_history: "履歴に表示",
     copy_text: "テキストをコピー",
     save_image: "画像を保存…",
     share: "共有…",

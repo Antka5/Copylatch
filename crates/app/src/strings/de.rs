@@ -126,6 +126,7 @@ pub const STRINGS: Strings = Strings {
     paste_and_delete: "Einsetzen und löschen",
     copy_and_delete: "Kopieren und löschen",
     rename: "Umbenennen",
+    show_in_history: "Im Verlauf anzeigen",
     copy_text: "Text kopieren",
     save_image: "Bild sichern\u{a0}…",
     share: "Teilen\u{a0}…",

@@ -164,6 +164,7 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "Copy and Delete",
     // Other actions on a single clip.
     rename: "Rename",
+    show_in_history: "Show in History",
     copy_text: "Copy Text",
     save_image: "Save Image…",
     share: "Share…",

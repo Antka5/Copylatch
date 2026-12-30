@@ -28,7 +28,7 @@ use arrivals::arriving;
 use block2::RcBlock;
 use clips::{choosing, deleting, selecting, undoing};
 use copies::{behaviour, hiding, odd_copies, pausing, skipping, slow_apps};
-use editing::{dates, editing, in_the_search, leaving, naming, writing};
+use editing::{dates, editing, in_the_search, leaving, naming, showing, writing};
 use footer::answering;
 use helpers::{GIVER, Hand, by_hand, give};
 pub use helpers::{copy, drawing, press, spin, wait};
@@ -547,6 +547,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("editing", &|| editing(mtm, &board)),
             ("writing", &|| writing(mtm, &board, &dir)),
             ("dates", &|| dates(mtm, &dir)),
+            ("showing", &|| showing(mtm, &board, &dir)),
             ("in_the_search", &|| in_the_search(mtm, &board)),
             ("naming", &|| naming(mtm, &board)),
             ("choosing", &|| choosing(mtm, &board, &dir)),

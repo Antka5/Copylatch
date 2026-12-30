@@ -116,6 +116,7 @@ pub const STRINGS: Strings = Strings {
     paste_and_delete: "Colar e Apagar",
     copy_and_delete: "Copiar e Apagar",
     rename: "Renomear",
+    show_in_history: "Mostrar no Histórico",
     copy_text: "Copiar Texto",
     save_image: "Salvar Imagem…",
     share: "Compartilhar…",

@@ -120,6 +120,7 @@ pub const STRINGS: Strings = Strings {
     paste_and_delete: "Plak en verwijder",
     copy_and_delete: "Kopieer en verwijder",
     rename: "Wijzig naam",
+    show_in_history: "Toon in geschiedenis",
     copy_text: "Kopieer tekst",
     save_image: "Bewaar afbeelding…",
     share: "Deel…",

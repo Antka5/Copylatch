@@ -10,7 +10,8 @@ use crate::maccy::End;
 use crate::strings::tr;
 use crate::{maccy, system};
 use copylatch_core::maccy::Left;
-use copylatch_core::{Arrangement, Look, PanelPosition, Query, Settings, uti};
+use copylatch_core::several::Separator;
+use copylatch_core::{Arrangement, Capture, Kind, Look, PanelPosition, Query, Representation, Settings, uti};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, available, msg_send};
@@ -200,6 +201,19 @@ pub(super) fn measure_large(mtm: MainThreadMarker, board: &NSPasteboard) {
         println!("     in use: {held:.1} MB before both, {growth:.2} MB more now");
         check!(format!("and no more than {MAX_LARGE_COPY_GROWTH_MB} MB in use"), growth < MAX_LARGE_COPY_GROWTH_MB);
     }
+
+    let size = crate::pasteboard::MAX_BYTES / 2;
+    let ids = (*b"ab").map(|letter| {
+        let c = Capture {
+            reps: vec![Representation { item: 0, uti: uti::TEXT.into(), data: vec![letter; size] }],
+            ..Capture::default()
+        };
+        app().store_mut().insert(&c, Kind::Text, None, system::now()).expect("stored").id
+    });
+    let before = board.changeCount();
+    check!("a separator that would take the joined copy over 100 MB is refused", {
+        !app().use_joined(&ids, Separator::Comma, false) && board.changeCount() == before
+    });
 }
 
 /// Reads a queue of screenshots. The work is in another process: here only the image

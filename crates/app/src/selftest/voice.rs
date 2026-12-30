@@ -309,7 +309,7 @@ pub(super) fn exploring(mtm: MainThreadMarker, board: &NSPasteboard) {
     });
     check!("and so does a link", {
         let all = [tr().copy, tr().edit, tr().pin, tr().rename, tr().open_page, tr().share];
-        offered(ids[1]) == [&all[..], &[&never, tr().delete]].concat()
+        offered(ids[1]) == [&all[..], &[&never, tr().copy_and_delete, tr().delete]].concat()
     });
     let run = |id: i64, name: &str| {
         let action = actions(id).iter().find(|a| a.name().to_string() == name).expect("the action");

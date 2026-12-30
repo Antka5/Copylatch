@@ -210,20 +210,24 @@ fn wanted(reps: &[Representation], give: Give) -> Cow<'_, [Representation]> {
 /// `secret` stays on this Mac, with a marker for the other histories.
 pub fn write(board: &NSPasteboard, reps: &[Representation], give: Give, secret: bool) -> bool {
     let mut items: Vec<(u32, Retained<NSPasteboardItem>)> = Vec::new();
+    let mut complete = true;
     for r in wanted(reps, give).iter() {
         if items.last().is_none_or(|(n, _)| *n != r.item) {
             items.push((r.item, NSPasteboardItem::new()));
         }
         if let Some((_, item)) = items.last() {
-            item.setData_forType(&NSData::with_bytes(&r.data), &NSString::from_str(&r.uti));
+            complete &= item.setData_forType(&NSData::with_bytes(&r.data), &NSString::from_str(&r.uti));
         }
     }
-    if !crate::app::app().may_write() {
+    if secret {
+        complete &= items.iter().all(|(_, i)| i.setData_forType(&NSData::new(), &NSString::from_str(CONCEALED)));
+    }
+    // Asked last: nothing may come between the answer and the write.
+    if !complete || !crate::app::app().may_write() {
         return false;
     }
     if secret {
         board.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
-        items.iter().for_each(|(_, i)| _ = i.setData_forType(&NSData::new(), &NSString::from_str(CONCEALED)));
     } else {
         board.clearContents();
     }

@@ -21,8 +21,10 @@
 ## Using
 
 - **Several clips at once.** Choose them with ⌘-click, ⇧-click or ⇧↑ ⇧↓, then click one of them to paste them together, in the order you chose them. Texts and links go one under the other, images and files as files copied together in Finder. The two sorts do not mix.
+- **Join text with a separator.** Select several texts or links and open their menu to join them with a space, comma, tab or empty line. **Save as One Pinned Clip** joins them with newlines and keeps the result for later.
 - **Or one by one.** Choose them and press ⌥↩: each ⌘V pastes the next one, so you can fill in a form without going back to the panel. Here texts, images and files do mix. A number next to the menu bar icon says how many are left.
 - **Collect, then paste in order.** Choose **Collect to Paste in Order** from the menu, copy what you need in any app, then choose **Paste in Order**. Each ⌘V pastes the next one. While you collect, a number with a plus counts the copies and ⌘V still pastes the last one. You can give it a shortcut in Settings.
+- **Use a clip once.** Right-click an unpinned clip and choose **Paste and Delete** or **Copy and Delete**. It leaves the history without Undo and stays available to paste until the next copy. If you copy something else before pasting it, the clip is gone. For files, only the history entry is deleted.
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
 - **Images** grow when you point at them, and can be dragged into other apps or saved as files.
 - **Share** a clip with AirDrop, Messages, Mail and the other apps in the share menu of macOS: right-click it and choose **Share…**

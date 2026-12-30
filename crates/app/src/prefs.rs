@@ -12,6 +12,7 @@ use crate::uninstall;
 use crate::views::{self, ClipCell, Front, Sizes, rect};
 use crate::voice;
 use block2::StackBlock;
+use copylatch_core::settings::Shortcut;
 use copylatch_core::{Arrangement, Clip, Hotkey, Kind, Look, PanelPosition, Settings, Theme, Tint};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
@@ -172,12 +173,17 @@ const FIELD_RADIUS: f64 = 6.0;
 const FIELD_HEIGHT: f64 = 24.0;
 const FIELD_BASELINE: f64 = 7.0;
 
+struct Recording {
+    which: Shortcut,
+    on: Cell<bool>,
+}
+
 define_class!(
     // SAFETY: NSButton may be subclassed and Recorder has no Drop.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
     #[name = "CopylatchRecorder"]
-    #[ivars = Cell<bool>]
+    #[ivars = Recording]
     struct Recorder;
 
     unsafe impl NSObjectProtocol for Recorder {}
@@ -196,7 +202,7 @@ define_class!(
         /// The name on its left and the keys, which are its title.
         #[unsafe(method_id(accessibilityLabel))]
         fn spoken(&self) -> Option<Retained<NSString>> {
-            Some(NSString::from_str(&named(tr().shortcut, &self.title().to_string())))
+            Some(NSString::from_str(&named(if self.ivars().which==Shortcut::Panel {tr().shortcut} else {tr().collect_copies}, &self.title().to_string())))
         }
 
         #[unsafe(method(keyDown:))]
@@ -212,7 +218,7 @@ define_class!(
 
         #[unsafe(method(resignFirstResponder))]
         fn resign(&self) -> bool {
-            if self.ivars().get() { self.stop() }
+            if self.ivars().on.get() { self.stop() }
             true
         }
 
@@ -243,8 +249,8 @@ define_class!(
 );
 
 impl Recorder {
-    fn new(mtm: MainThreadMarker) -> Retained<Recorder> {
-        let this = Self::alloc(mtm).set_ivars(Cell::new(false));
+    fn new(mtm: MainThreadMarker, which: Shortcut) -> Retained<Recorder> {
+        let this = Self::alloc(mtm).set_ivars(Recording { which, on: Cell::default() });
         // SAFETY: NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, 160.0, 24.0)] };
         this.setBordered(false);
@@ -263,7 +269,7 @@ impl Recorder {
     /// Like a text field, which says that one can click and type. It is still a button,
     /// for VoiceOver and the space bar.
     fn paint(&self) {
-        let waiting = self.ivars().get();
+        let waiting = self.ivars().on.get();
         let ink = if waiting { NSColor::secondaryLabelColor() } else { NSColor::labelColor() };
         self.setContentTintColor(Some(&ink));
         // The border already says it.
@@ -278,16 +284,21 @@ impl Recorder {
     }
 
     fn describe(&self) {
-        self.setTitle(&NSString::from_str(&system::describe(app().settings().hotkey)));
+        let s = app().settings();
+        let key = match self.ivars().which {
+            Shortcut::Panel => Some(s.hotkey),
+            Shortcut::Collect => s.collect_hotkey,
+        };
+        self.setTitle(&NSString::from_str(&key.map(system::describe).unwrap_or_else(|| tr().no_shortcut.into())));
     }
 
     fn switch(&self) {
-        if self.ivars().get() { self.stop() } else { self.start() }
+        if self.ivars().on.get() { self.stop() } else { self.start() }
     }
 
     fn start(&self) {
-        self.ivars().set(true);
-        app().set_hotkey_enabled(false);
+        self.ivars().on.set(true);
+        app().record_shortcut(self.ivars().which);
         self.setTitle(&NSString::from_str(tr().press_keys));
         self.paint();
         if let Some(w) = self.window() {
@@ -297,8 +308,8 @@ impl Recorder {
     }
 
     fn stop(&self) {
-        self.ivars().set(false);
-        app().set_hotkey_enabled(true);
+        self.ivars().on.set(false);
+        app().stop_recording(self.ivars().which);
         self.describe();
         self.paint();
         app().shortcut_changed();
@@ -306,13 +317,19 @@ impl Recorder {
 
     fn record(&self, event: &NSEvent) -> bool {
         const ESCAPE: u16 = 53;
-        if !self.ivars().get() {
+        if !self.ivars().on.get() {
             return false;
         }
         let modifiers = system::to_carbon(event.modifierFlags());
         let code = event.keyCode();
         if code == ESCAPE && modifiers == 0 {
             self.stop();
+            return true;
+        }
+        if code == 51 && modifiers == 0 && self.ivars().which == Shortcut::Collect {
+            app().apply_shortcuts(Settings { collect_hotkey: None, ..app().settings() });
+            self.stop();
+            voice::say(|| self.title().to_string());
             return true;
         }
         let hotkey = Hotkey { key_code: u32::from(code), modifiers };
@@ -323,11 +340,13 @@ impl Recorder {
             }
             return true;
         }
-        let old = app().settings();
-        app().apply(Settings { hotkey, ..old.clone() });
-        if !app().set_hotkey_enabled(true) {
-            app().apply(old);
-            alert(self.mtm(), tr().shortcut_taken, "", None).runModal();
+        let mut settings = app().settings();
+        match self.ivars().which {
+            Shortcut::Panel => settings.hotkey = hotkey,
+            Shortcut::Collect => settings.collect_hotkey = Some(hotkey),
+        }
+        if app().apply_shortcuts(settings) {
+            app().alert(&alert(self.mtm(), tr().shortcut_taken, "", None));
         }
         self.stop();
         voice::say(|| self.title().to_string());
@@ -343,6 +362,7 @@ pub struct Ivars {
     usage: Retained<NSTextField>,
     /// Under the shortcut, for as long as another app has it.
     taken: Retained<NSTextField>,
+    collect_taken: Retained<NSTextField>,
     places: OnceCell<Retained<NSPopUpButton>>,
     /// Where the panel was left, to go back to it after trying the other places.
     spot: Cell<Option<(u32, u32)>>,
@@ -516,6 +536,7 @@ impl Prefs {
             sample_height,
             ignored: NSTableView::new(mtm),
             usage: NSTextField::labelWithString(ns_string!(""), mtm),
+            collect_taken: NSTextField::wrappingLabelWithString(ns_string!(""), mtm),
             taken: NSTextField::wrappingLabelWithString(ns_string!(""), mtm),
             places: OnceCell::new(),
             spot: Cell::default(),
@@ -642,6 +663,7 @@ impl Prefs {
     /// Whether another app has the shortcut.
     pub fn show_refusal(&self) {
         self.ivars().taken.setHidden(!app().shortcut_refused());
+        self.ivars().collect_taken.setHidden(!app().collect_refused());
         self.fit(0);
     }
 
@@ -770,11 +792,15 @@ impl Prefs {
         let names: Vec<String> =
             [tr().automatic].into_iter().chain(Language::ALL.map(Language::name)).map(String::from).collect();
         let language = self.popup(Field::Language, &names, strings::choice().map_or(0, |l| l as usize + 1));
-        let recorder = Recorder::new(mtm);
+        let recorder = Recorder::new(mtm, Shortcut::Panel);
+        let other = Recorder::new(mtm, Shortcut::Collect);
         let v = self.ivars();
-        v.taken.setStringValue(&NSString::from_str(tr().shortcut_taken));
-        style_note(&v.taken);
-        v.taken.setHidden(true);
+        for taken in [&v.taken, &v.collect_taken] {
+            taken.setStringValue(&NSString::from_str(tr().shortcut_taken));
+            style_note(taken);
+            taken.setHidden(true);
+        }
+        let collect = self.column(&[&other, &v.collect_taken, &self.note(tr().collect_note)]);
         let shortcut = self.column(&[&recorder, &v.taken]);
         let places = self.popup(
             Field::Position,
@@ -826,11 +852,11 @@ impl Prefs {
         file.addArrangedSubview(&self.button(tr().export, sel!(exportSettings:)));
         file.addArrangedSubview(&self.button(tr().import, sel!(importSettings:)));
         let page = self.page(&[
-            &[(tr().shortcut, &shortcut), (tr().open, &position)],
+            &[(tr().shortcut, &shortcut), (tr().collect_copies, &collect), (tr().open, &position)],
             &[(tr().on_selection, &pasting), ("", &plain), (tr().on_copy, &flash), ("", &sounding), ("", &notifying)],
             &[(tr().startup, &login), (tr().language, &language), (tr().settings_file, &file)],
         ]);
-        same_width(&[&recorder, &places, &language]);
+        same_width(&[&recorder, &other, &places, &language]);
         let _ = v.places.set(places);
         page
     }

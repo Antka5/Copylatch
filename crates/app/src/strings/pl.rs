@@ -50,6 +50,21 @@ pub const STRINGS: Strings = Strings {
     undo: "Cofnij",
     paused: "Wstrzymano: kopie nie są zachowywane",
     still_to_paste: |n| format!("Zostało do wklejenia: {n}"),
+    collect: "Zbieraj do wklejenia po kolei",
+    paste_in_order: |n| format!("Wklej po kolei ({n})"),
+    stop_collecting: "Przestań zbierać",
+    collecting: |n| {
+        if n == 0 {
+            "Zbieranie trwa. Skopiuj coś".into()
+        } else {
+            format!("Zebrano: {n}. ⌘V wkleja ostatnią kopię")
+        }
+    },
+    not_ready: "Ostatnia kopia nie jest jeszcze gotowa",
+    did_stop_collecting: "Zbieranie zakończone",
+    collect_copies: "Zbieraj kopie",
+    no_shortcut: "Brak",
+    collect_note: "Naciśnij skrót, skopiuj kilka rzeczy i naciśnij go ponownie. Każde ⌘V wkleja następną. Klawisz ⌫ usuwa skrót.",
     pause: "Wstrzymaj",
     resume: "Wznów",
     for_next_copy: "Tylko przy następnej kopii",

@@ -37,6 +37,15 @@ unsafe extern "C" {
         out: *mut Ref,
     ) -> i32;
     fn RegisterEventHotKey(code: u32, modifiers: u32, id: HotKeyId, target: Ref, options: u32, out: *mut Ref) -> i32;
+    fn GetEventParameter(
+        event: Ref,
+        name: u32,
+        kind: u32,
+        actual: *mut u32,
+        size: usize,
+        written: *mut usize,
+        out: *mut HotKeyId,
+    ) -> i32;
     fn UnregisterEventHotKey(hotkey: Ref) -> i32;
     fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> Ref;
     fn TISGetInputSourceProperty(source: Ref, key: Ref) -> *const NSData;
@@ -221,24 +230,74 @@ pub fn after_quitting(pid: u32, commands: &str, args: &[&OsStr]) {
 }
 
 /// A system-wide shortcut, active until dropped.
-pub struct RegisteredHotkey(Ref);
+pub struct RegisteredHotkey {
+    pub key: Hotkey,
+    raw: Ref,
+}
+
+const SIGNATURE: u32 = u32::from_be_bytes(*b"ClSt");
+const DIRECT: u32 = u32::from_be_bytes(*b"----");
+const HOTKEY: u32 = u32::from_be_bytes(*b"hkid");
+
+/// SAFETY: event must be the live Carbon event passed to the handler.
+pub unsafe fn hotkey_id(event: Ref) -> Option<u32> {
+    let mut key = HotKeyId { signature: 0, id: 0 };
+    // SAFETY: the buffer matches the requested EventHotKeyID type.
+    let status = unsafe {
+        GetEventParameter(
+            event,
+            DIRECT,
+            HOTKEY,
+            std::ptr::null_mut(),
+            size_of::<HotKeyId>(),
+            std::ptr::null_mut(),
+            &mut key,
+        )
+    };
+    (status == 0 && key.signature == SIGNATURE).then_some(key.id)
+}
+
+#[cfg(feature = "self-test")]
+pub fn test_hotkey(id: u32, handler: extern "C" fn(Ref, Ref, Ref) -> i32) {
+    use std::ptr::null_mut;
+    unsafe extern "C" {
+        fn CreateEvent(allocator: Ref, class: u32, kind: u32, time: f64, flags: u32, out: *mut Ref) -> i32;
+        fn SetEventParameter(event: Ref, name: u32, kind: u32, size: usize, data: *const HotKeyId) -> i32;
+        fn ReleaseEvent(event: Ref);
+    }
+    let mut event = null_mut();
+    let key = HotKeyId { signature: SIGNATURE, id };
+    // SAFETY: a private event, never posted, borrowed only until ReleaseEvent.
+    unsafe {
+        assert_eq!(CreateEvent(null_mut(), u32::from_be_bytes(*b"keyb"), 5, 0.0, 0, &mut event), 0);
+        assert_eq!(SetEventParameter(event, DIRECT, HOTKEY, size_of::<HotKeyId>(), &key), 0);
+        handler(null_mut(), event, null_mut());
+        ReleaseEvent(event);
+    }
+}
 
 impl RegisteredHotkey {
-    pub fn new(hotkey: Hotkey) -> Option<RegisteredHotkey> {
+    pub fn simulated(key: Hotkey) -> Self {
+        Self { key, raw: std::ptr::null_mut() }
+    }
+
+    pub fn new(hotkey: Hotkey, id: u32) -> Option<RegisteredHotkey> {
         let mut out = std::ptr::null_mut();
-        let id = HotKeyId { signature: u32::from_be_bytes(*b"ClSt"), id: 1 };
+        let id = HotKeyId { signature: SIGNATURE, id };
         // SAFETY: documented Carbon call. `out` is only used on success.
         let status = unsafe {
             RegisterEventHotKey(hotkey.key_code, hotkey.modifiers, id, GetApplicationEventTarget(), 0, &mut out)
         };
-        (status == 0 && !out.is_null()).then(|| RegisteredHotkey(out))
+        (status == 0 && !out.is_null()).then(|| Self { key: hotkey, raw: out })
     }
 }
 
 impl Drop for RegisteredHotkey {
     fn drop(&mut self) {
         // SAFETY: registered in `new`, unregistered once.
-        unsafe { UnregisterEventHotKey(self.0) };
+        if !self.raw.is_null() {
+            unsafe { UnregisterEventHotKey(self.raw) };
+        }
     }
 }
 

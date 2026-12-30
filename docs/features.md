@@ -22,6 +22,7 @@
 
 - **Several clips at once.** Choose them with ⌘-click, ⇧-click or ⇧↑ ⇧↓, then click one of them to paste them together, in the order you chose them. Texts and links go one under the other, images and files as files copied together in Finder. The two sorts do not mix.
 - **Or one by one.** Choose them and press ⌥↩: each ⌘V pastes the next one, so you can fill in a form without going back to the panel. Here texts, images and files do mix. A number next to the menu bar icon says how many are left.
+- **Collect, then paste in order.** Choose **Collect to Paste in Order** from the menu, copy what you need in any app, then choose **Paste in Order**. Each ⌘V pastes the next one. While you collect, a number with a plus counts the copies and ⌘V still pastes the last one. You can give it a shortcut in Settings.
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
 - **Images** grow when you point at them, and can be dragged into other apps or saved as files.
 - **Share** a clip with AirDrop, Messages, Mail and the other apps in the share menu of macOS: right-click it and choose **Share…**
@@ -82,4 +83,4 @@
 
 The bottom of the panel shows the most useful ones at each moment, and the right-click menu of a clip shows the keys of its actions.
 
-The gear in the panel opens a menu to write a new text, check for updates, change the settings, quit Copylatch or stop pasting one by one. Right-click the menu bar icon to do the same, pause Copylatch or clear the history.
+The gear in the panel opens a menu to write a new text, collect copies, check for updates, change the settings, quit Copylatch or stop pasting one by one. Right-click the menu bar icon to do the same, pause Copylatch or clear the history.

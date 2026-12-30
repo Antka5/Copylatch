@@ -685,7 +685,7 @@ pub(super) fn pausing(mtm: MainThreadMarker, board: &NSPasteboard) {
     let (menu, title) = (app().pause_menu(), |i: &(String, String, String)| i.0.clone());
     let choices = [t.for_next_copy, t.for_15_minutes, t.for_1_hour, t.until_tomorrow, t.until_resumed];
     check!("a pause can last as one likes", items(&menu).iter().map(title).eq(choices));
-    let pause = app().icon_menu().itemAtIndex(2).expect("an item");
+    let pause = app().icon_menu().itemAtIndex(3).expect("an item");
     let same = pause.submenu().is_some_and(|m| items(&m) == items(&menu));
     check!("also from the menu of the icon", same && pause.title().to_string() == t.pause);
 

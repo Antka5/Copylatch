@@ -214,6 +214,20 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         }
         // And the keys, whatever they are about.
         app().queue().stop();
+        app().collect();
+        app().open_panel(false);
+        for (count, name) in [(0, "collecting-empty"), (100, "collecting")] {
+            let from = app().board().changeCount();
+            for n in 1..=count {
+                app().join(id, from + n);
+            }
+            spin(mtm, 0.05);
+            if let Some((main, _)) = app().with_panel(|p| p.windows()) {
+                look(&[main], name);
+                astray |= !lined_up();
+            }
+        }
+        app().stop_collecting();
         for (paste_directly, plain_text, name) in [
             (true, false, "keys-paste"),
             (false, false, "keys"),
@@ -359,7 +373,10 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             if let Some(p) = app().prefs() {
                 p.select_tab(tab as isize);
                 if tab == 0 {
+                    spin(mtm, 0.3);
+                    look(&[p.window()], "general-usual");
                     app().apply(Settings { notify: true, ..app().settings() });
+                    app().set_collect_refused(true);
                     app().told_to_notify(false);
                     app().set_shortcut_refused(true);
                     p.show_refusal();
@@ -381,6 +398,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         }
         MACCY.set(None);
         app().set_shortcut_refused(false);
+        app().set_collect_refused(false);
         app().told_to_notify(true);
         app().apply(Settings::default());
 

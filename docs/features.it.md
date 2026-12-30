@@ -22,6 +22,7 @@
 
 - **Più elementi insieme.** Sceglili con ⌘-clic, ⇧-clic o ⇧↑ ⇧↓, poi fai clic su uno di loro per incollarli in una volta, nell'ordine in cui li hai scelti. Testi e link vanno uno sotto l'altro, immagini e file come se li avessi copiati insieme nel Finder. I due tipi non si mescolano.
 - **Oppure uno alla volta.** Sceglili e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare al pannello. Qui testi, immagini e file si possono mescolare. Un numero accanto all'icona nella barra dei menu dice quanti ne mancano.
+- **Raccogli, poi incolla in ordine.** Scegli **Raccogli e incolla in ordine** dal menu, copia quello che ti serve in qualsiasi app, poi scegli **Incolla in ordine**. Ogni ⌘V incolla il successivo. Mentre raccogli, un numero con il più conta le copie e ⌘V incolla sempre l'ultima. Nelle impostazioni puoi darle una scorciatoia.
 - **Correggi prima di incollare:** ⌘E apre un testo o un link in una piccola finestra. Lo modifichi, poi lo incolli o lo salvi al posto di quello vecchio.
 - **Immagini** che si ingrandiscono quando ci passi sopra, da trascinare in altre app o salvare come file.
 - **Condivisione** con AirDrop, Messaggi, Mail e le altre app del menu di condivisione del Mac: fai clic destro su un elemento e scegli **Condividi…**
@@ -82,4 +83,4 @@
 
 In fondo al pannello ci sono i più utili in ogni momento, e il menu che si apre con il clic destro su un elemento mostra i tasti delle sue azioni.
 
-L'ingranaggio nel pannello apre un menu per scrivere un nuovo testo, cercare aggiornamenti, cambiare le impostazioni, uscire da Copylatch o smettere di incollare uno alla volta. Con un clic destro sull'icona nella barra dei menu fai le stesse cose, metti in pausa Copylatch o cancelli la cronologia.
+L'ingranaggio nel pannello apre un menu per scrivere un nuovo testo, raccogliere copie, cercare aggiornamenti, cambiare le impostazioni, uscire da Copylatch o smettere di incollare uno alla volta. Con un clic destro sull'icona nella barra dei menu fai le stesse cose, metti in pausa Copylatch o cancelli la cronologia.

@@ -41,6 +41,21 @@ pub const STRINGS: Strings = Strings {
     undo: "Annulla",
     paused: "In pausa: le copie non vengono salvate",
     still_to_paste: |n| format!("Ancora da incollare: {n}"),
+    collect: "Raccogli e incolla in ordine",
+    paste_in_order: |n| format!("Incolla in ordine ({n})"),
+    stop_collecting: "Smetti di raccogliere",
+    collecting: |n| {
+        if n == 0 {
+            "Raccolta in corso: copia qualcosa".into()
+        } else {
+            format!("Raccolti: {n}. ⌘V incolla l’ultima copia")
+        }
+    },
+    not_ready: "L’ultima copia non è ancora pronta",
+    did_stop_collecting: "Raccolta interrotta",
+    collect_copies: "Raccogli copie",
+    no_shortcut: "Nessuna",
+    collect_note: "Premila, copia più cose, premila di nuovo: poi ogni ⌘V incolla la successiva. ⌫ toglie la scorciatoia.",
     pause: "Pausa",
     resume: "Riprendi",
     for_next_copy: "Solo per la prossima copia",

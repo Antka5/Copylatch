@@ -41,6 +41,17 @@ pub const STRINGS: Strings = Strings {
     undo: "Desfazer",
     paused: "Em pausa: as cópias não são salvas",
     still_to_paste: |n| format!("Ainda por colar: {n}"),
+    collect: "Coletar para colar em ordem",
+    paste_in_order: |n| format!("Colar em ordem ({n})"),
+    stop_collecting: "Parar de coletar",
+    collecting: |n| {
+        if n == 0 { "Coletando: copie algo".into() } else { format!("Cópias: {n}. ⌘V cola a última cópia") }
+    },
+    not_ready: "A última cópia ainda não está pronta",
+    did_stop_collecting: "Coleta interrompida",
+    collect_copies: "Coletar cópias",
+    no_shortcut: "Nenhum",
+    collect_note: "Pressione o atalho, copie várias coisas e pressione o atalho de novo. Cada ⌘V cola a próxima. ⌫ remove o atalho.",
     pause: "Pausar",
     resume: "Retomar",
     for_next_copy: "Só para a Próxima Cópia",

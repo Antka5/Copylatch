@@ -70,6 +70,17 @@ pub const STRINGS: Strings = Strings {
     paused: "Paused: copies are not saved",
     // In its place, while clips are being pasted one by one. Also over the menu bar icon.
     still_to_paste: |n| format!("Still to paste: {n}"),
+    collect: "Collect to Paste in Order",
+    paste_in_order: |n| format!("Paste in Order ({n})"),
+    stop_collecting: "Stop Collecting",
+    collecting: |n| {
+        if n == 0 { "Collecting: copy something".into() } else { format!("Collected: {n}. ⌘V pastes the last copy") }
+    },
+    not_ready: "The last copy is not ready yet",
+    did_stop_collecting: "Collecting stopped",
+    collect_copies: "Collect copies",
+    no_shortcut: "None",
+    collect_note: "Press it, copy several things, press it again: then each ⌘V pastes the next. ⌫ removes the shortcut.",
     pause: "Pause",
     resume: "Resume",
     // For how long to pause, in the menus, and then at the bottom of the panel.

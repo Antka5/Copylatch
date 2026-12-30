@@ -41,6 +41,21 @@ pub const STRINGS: Strings = Strings {
     undo: "撤销",
     paused: "已暂停：不会存储拷贝的内容",
     still_to_paste: |n| format!("还有 {n} 项待粘贴"),
+    collect: "收集后按顺序粘贴",
+    paste_in_order: |n| format!("按顺序粘贴（{n}）"),
+    stop_collecting: "停止收集",
+    collecting: |n| {
+        if n == 0 {
+            "正在收集，请复制内容".into()
+        } else {
+            format!("已收集 {n} 项。⌘V 粘贴最近一次复制的内容")
+        }
+    },
+    not_ready: "上次复制的内容尚未准备好",
+    did_stop_collecting: "已停止收集",
+    collect_copies: "收集复制的内容",
+    no_shortcut: "无",
+    collect_note: "按下快捷键，复制多项内容，然后再按一次快捷键。之后每按一次 ⌘V 就会粘贴下一项。按 ⌫ 移除快捷键。",
     pause: "暂停",
     resume: "继续",
     for_next_copy: "仅下一次拷贝",

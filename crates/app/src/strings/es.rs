@@ -41,6 +41,17 @@ pub const STRINGS: Strings = Strings {
     undo: "Deshacer",
     paused: "En pausa: las copias no se guardan",
     still_to_paste: |n| format!("Quedan por pegar: {n}"),
+    collect: "Recopilar para pegar en orden",
+    paste_in_order: |n| format!("Pegar en orden ({n})"),
+    stop_collecting: "Dejar de recopilar",
+    collecting: |n| {
+        if n == 0 { "Recopilando: copia algo".into() } else { format!("Copias: {n}. ⌘V pega la última copia") }
+    },
+    not_ready: "La última copia aún no está lista",
+    did_stop_collecting: "Recopilación detenida",
+    collect_copies: "Recopilar copias",
+    no_shortcut: "Ninguno",
+    collect_note: "Púlsalo, copia varias cosas y vuelve a pulsarlo. Cada ⌘V pega la siguiente. ⌫ elimina el atajo.",
     pause: "Pausa",
     resume: "Reanudar",
     for_next_copy: "Solo para la próxima copia",

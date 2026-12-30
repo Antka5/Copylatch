@@ -41,6 +41,21 @@ pub const STRINGS: Strings = Strings {
     undo: "Herstel",
     paused: "Gepauzeerd: kopieën worden niet bewaard",
     still_to_paste: |n| format!("Nog te plakken: {n}"),
+    collect: "Verzamel om op volgorde te plakken",
+    paste_in_order: |n| format!("Plak op volgorde ({n})"),
+    stop_collecting: "Stop met verzamelen",
+    collecting: |n| {
+        if n == 0 {
+            "Verzamelen gestart. Kopieer iets".into()
+        } else {
+            format!("Kopieën: {n}. ⌘V plakt de laatste kopie")
+        }
+    },
+    not_ready: "De laatste kopie is nog niet klaar",
+    did_stop_collecting: "Verzamelen gestopt",
+    collect_copies: "Kopieën verzamelen",
+    no_shortcut: "Geen",
+    collect_note: "Druk op de sneltoets, kopieer een paar dingen en druk nogmaals op de sneltoets. Elke ⌘V plakt het volgende. Met ⌫ verwijder je de sneltoets.",
     pause: "Pauzeer",
     resume: "Hervat",
     for_next_copy: "Alleen voor de volgende kopie",

@@ -1178,6 +1178,7 @@ fn footer_texts() -> Vec<String> {
     let refused = [t.copy_refused, t.text_not_saved, t.change_not_saved];
     let mut all: Vec<String> = always.into_iter().chain(refused).map(String::from).collect();
     all.push((t.still_to_paste)(100));
+    all.extend([(t.collecting)(0), (t.collecting)(100), t.not_ready.into()]);
     all.extend(Trouble::ALL.map(Trouble::text));
     all.extend(About::ALL.map(About::keys));
     all
@@ -2203,7 +2204,7 @@ impl Panel {
         let name = || (about == About::Name).then(|| about.keys());
         let said = notice.or_else(name).or_else(fault).or_else(|| app().still_to_paste());
         // Once is enough.
-        let said = said.or(text.filter(|_| about != About::Paused));
+        let said = said.or(text.or_else(|| app().collecting_text()).filter(|_| about != About::Paused));
         let keys = about.keys();
         let hint = said.as_deref().unwrap_or(&keys);
         v.hint.setStringValue(&NSString::from_str(hint));

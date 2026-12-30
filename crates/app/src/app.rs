@@ -125,6 +125,10 @@ struct Taken {
     steady: i64,
     /// Whether keys were to be hidden.
     hides: bool,
+    /// It came from another device.
+    remote: bool,
+    /// The app asked macOS to leave it out of histories.
+    private: bool,
 }
 
 /// Whether to apply the limits, this long after the last time. A clock moved back makes
@@ -912,24 +916,32 @@ impl App {
         }
         // Still empty, it may be about to be filled, which does not change the count.
         let types = pasteboard::types(&v.board);
-        if types.is_empty() || v.board.changeCount() != count {
+        if types.is_empty() {
+            return;
+        }
+        let private = pasteboard::asks_to_stay_out(&v.board, &types);
+        if v.board.changeCount() != count {
             return;
         }
         let next = v.next.take().filter(|(n, ..)| *n == count);
-        let (_, origin, taken) = next.unwrap_or_else(|| (count, origin, self.taken_now()));
+        let (_, origin, mut taken) = next.unwrap_or_else(|| (count, origin, self.taken_now()));
+        taken.remote |= pasteboard::is_remote(&types);
+        taken.private |= private;
         if self.is_asking() {
             *v.next.borrow_mut() = Some((count, origin, taken));
             return;
         }
         v.seen.set(count);
-        if skipping {
+        if skipping && taken.private {
+            self.end_skipping();
+        } else if skipping {
             match pasteboard::is_a_copy(&types) {
                 Some(true) => self.end_skipping(),
                 Some(false) => {}
-                None => self.start_reading(count, origin, taken, &types, true),
+                None => self.start_reading(count, origin, taken, true),
             }
-        } else if !pasteboard::marked(&types) && !origin.id.as_ref().is_some_and(|id| self.ignores(id)) {
-            self.start_reading(count, origin, taken, &types, false);
+        } else if !pasteboard::marked(&types) && self.may_store(origin.id.as_deref(), taken) {
+            self.start_reading(count, origin, taken, false);
         }
     }
 
@@ -954,13 +966,20 @@ impl App {
     }
 
     fn taken_now(&self) -> Taken {
-        Taken { at: system::now(), steady: system::steady(), hides: self.ivars().settings.borrow().hide_secrets }
+        Taken {
+            at: system::now(),
+            steady: system::steady(),
+            hides: self.ivars().settings.borrow().hide_secrets,
+            remote: false,
+            private: false,
+        }
     }
 
-    fn start_reading(&self, count: isize, mut origin: Origin, taken: Taken, types: &[String], asks: bool) {
-        if pasteboard::is_remote(types) {
-            origin = Origin { id: None, name: Some(tr().another_device.into()) };
-        }
+    fn may_store(&self, app: Option<&str>, taken: Taken) -> bool {
+        !taken.private && self.ivars().settings.borrow().lets_in(app, taken.remote)
+    }
+
+    fn start_reading(&self, count: isize, origin: Origin, taken: Taken, asks: bool) {
         let Settings { save_images: pictures, save_files: files, .. } = *self.ivars().settings.borrow();
         let (since, progress) = (Instant::now(), Progress::default());
         self.start_thread(Reading { count, taken, origin, pictures, files, since, progress, asks, wanted: true });
@@ -979,7 +998,12 @@ impl App {
         let request = Request {
             board: v.board.name().to_string(),
             count,
-            origin: reading.origin.clone(),
+            // Keep the front app in Reading for a second check of excluded apps.
+            origin: if reading.taken.remote {
+                Origin { id: None, name: Some(tr().another_device.into()) }
+            } else {
+                reading.origin.clone()
+            },
             pictures: reading.pictures,
             files: reading.files,
             progress: reading.progress.clone(),
@@ -1005,13 +1029,16 @@ impl App {
             r.count == count
                 && r.wanted
                 && !r.asks
+                && !r.taken.private
                 && r.progress.waits_for_contents()
                 && r.since.elapsed() >= late_after()
         };
-        if !v.troubles.has(Trouble::Late)
-            && v.readings.borrow().iter().any(late)
-            && !pasteboard::marked(&pasteboard::types(&v.board))
-        {
+        if !v.troubles.has(Trouble::Late) && v.readings.borrow().iter().any(late) && {
+            let types = pasteboard::types(&v.board);
+            !pasteboard::marked(&types)
+                && !pasteboard::asks_to_stay_out(&v.board, &types)
+                && v.board.changeCount() == count
+        } {
             self.left_out(Trouble::Late, count);
         }
     }
@@ -1048,13 +1075,16 @@ impl App {
         match answer {
             Answer::Copy(mut copy) => {
                 // The marker may have come after the last look of the thread.
-                let types = if is_last { pasteboard::types(&v.board) } else { Vec::new() };
-                let private = pasteboard::marked(&types);
+                let same = is_last && v.board.changeCount() == count;
+                let types = if same { pasteboard::types(&v.board) } else { Vec::new() };
+                let private = same && (pasteboard::marked(&types) || pasteboard::asks_to_stay_out(&v.board, &types));
+                let wanted = reading.wanted && !private && self.may_store(reading.origin.id.as_deref(), reading.taken);
                 // So may the address of a page, which only a thread can read.
-                let new_page = pasteboard::has_page(&types)
+                let new_page = same
+                    && pasteboard::has_page(&types)
                     && incoming::paged_now(&v.board, count)
                         .is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item)));
-                if reading.wanted && !private && !new_page {
+                if wanted && !new_page {
                     let Copy { capture, kind, thumb, .. } = &mut *copy;
                     if let Some(id) = self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false)
                         && v.collecting.borrow().is_some()
@@ -1064,7 +1094,7 @@ impl App {
                     }
                 }
                 copy.free();
-                if reading.wanted && !private && new_page {
+                if wanted && new_page {
                     // With the settings of then: this is still the same copy.
                     self.start_thread(Reading { since: Instant::now(), progress: Progress::default(), ..reading });
                 }
@@ -1103,7 +1133,7 @@ impl App {
     ) -> Option<i64> {
         #[cfg(feature = "self-test")]
         crate::selftest::storing();
-        let Taken { at, steady, hides } = taken;
+        let Taken { at, steady, hides, .. } = taken;
         // Also if the user has turned it on, or off, while it was being read.
         let hides = hides || self.ivars().settings.borrow().hide_secrets;
         let secret = if hides { secret_in(capture, kind) } else { None };
@@ -2493,7 +2523,7 @@ impl App {
     }
 
     pub fn ignores(&self, id: &str) -> bool {
-        self.ivars().settings.borrow().ignored_apps.iter().any(|a| a == id)
+        !self.ivars().settings.borrow().lets_in(Some(id), false)
     }
 
     /// Opens the page a clip came from, or the link itself.

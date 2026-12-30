@@ -5,7 +5,7 @@
 //! our memory for as long as it is on the pasteboard. So the contents are asked to the
 //! Pasteboard Manager, which is older and lies under it: what it gives is only ours.
 
-use crate::pasteboard::{MAX_BYTES, Origin, marked};
+use crate::pasteboard::{self, MAX_BYTES, Origin, marked};
 use crate::{images, system};
 use copylatch_core::classify::{is_image, keeps_passwords};
 use copylatch_core::store::Thumbnail;
@@ -126,7 +126,8 @@ pub fn ask(r: &Request) -> Answer {
         let is = if items.iter().any(Item::is_private) {
             items.iter().any(Item::is_password)
         } else {
-            board.page(&items).is_none()
+            board.excluded()
+                || board.page(&items).is_none()
                 || items.iter().any(|i| !matches!(board.data(i, uti::TEXT, MAX_BYTES), Data::Bytes(d) if d.is_empty()))
         };
         // A program may say only now that it is there for a moment.
@@ -156,7 +157,7 @@ pub fn read(r: &Request) -> Answer {
 fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
     let board = Board::of(&NSString::from_str(&r.board), r.count).ok_or(Answer::OnPurpose)?;
     let items = board.items().ok_or(Answer::OnPurpose)?;
-    if items.iter().any(Item::is_private) {
+    if items.iter().any(Item::is_private) || board.excluded() || !board.is_the_same() {
         return Err(Answer::OnPurpose);
     }
     let source = board.page(&items).ok_or(Answer::OnPurpose)?;
@@ -396,6 +397,10 @@ impl Board {
         Some(first)
     }
 
+    fn excluded(&self) -> bool {
+        pasteboard::asks_to_stay_out(&self.named, &pasteboard::types(&self.named))
+    }
+
     /// No other copy has taken its place.
     fn is_the_same(&self) -> bool {
         self.named.changeCount() == self.count
@@ -412,7 +417,7 @@ impl Board {
     /// it, and what was seen before is of this copy.
     fn still_public(&self) -> Option<(Vec<u8>, Vec<usize>)> {
         let items = self.look_again()?;
-        if items.iter().any(Item::is_private) {
+        if items.iter().any(Item::is_private) || self.excluded() {
             return None;
         }
         let page = self.page(&items)?;

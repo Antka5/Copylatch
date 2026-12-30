@@ -3,13 +3,14 @@
 use crate::queue::Promise;
 use copylatch_core::classify::{html_words, is_design, is_image};
 use copylatch_core::{Capture, Representation, uti};
-use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
+use objc2::{AnyThread, msg_send, sel};
 use objc2_app_kit::{
     NSAttributedStringAppKitDocumentFormats, NSPasteboard, NSPasteboardContentsOptions, NSPasteboardItem,
     NSPasteboardType, NSPasteboardWriting, NSWorkspace,
 };
+use objc2_foundation::NSObjectProtocol;
 use objc2_foundation::{NSArray, NSAttributedString, NSData, NSString, NSURL};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -53,6 +54,20 @@ pub fn types(board: &NSPasteboard) -> Vec<String> {
 /// Whether a marker says to leave it alone.
 pub fn marked(types: &[String]) -> bool {
     types.iter().any(|t| uti::PRIVATE.contains(&t.as_str()))
+}
+
+/// Private windows can give a copy an expiration date without marking its types.
+/// macOS gives the same answer for another device: there only the markers count.
+pub fn asks_to_stay_out(board: &NSPasteboard, types: &[String]) -> bool {
+    #[cfg(feature = "self-test")]
+    if crate::selftest::NO_HISTORY_METHOD.load(std::sync::atomic::Ordering::Relaxed) {
+        return false;
+    }
+    if marked(types) || is_remote(types) || !board.respondsToSelector(sel!(_shouldExcludeFromHistory)) {
+        return false;
+    }
+    // SAFETY: this optional NSPasteboard method takes no arguments and returns BOOL.
+    unsafe { msg_send![board, _shouldExcludeFromHistory] }
 }
 
 /// Whether the user copied this, saved or not. Programs also use the pasteboard for

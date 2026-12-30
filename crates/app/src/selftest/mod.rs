@@ -180,6 +180,7 @@ mod arrivals;
 mod clips;
 mod collecting;
 mod copies;
+pub use copies::NO_HISTORY_METHOD;
 mod editing;
 mod footer;
 mod formats;

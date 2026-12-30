@@ -38,6 +38,10 @@
 - **Clear when quitting.** Turn it on in **Settings → History**, and only pinned clips stay when you quit, log out or shut down. A crash or an update of Copylatch clears nothing. If the disk cannot be written at that moment, it tries again the next time you quit. Off at first.
 - **Deleted by mistake?** ⌫ deletes the selected clips without asking, and ⌘Z brings them back, one deletion after the other, until the panel closes. It also takes back a pin that put a clip out of sight.
 - **Pause.** For the next copy only, for 15 minutes, for an hour, until tomorrow morning or until you resume. Unless you chose the last one, it starts saving again by itself.
+
+## Privacy
+
+- **Private windows.** Copylatch skips copies that Firefox marks as private. In Safari and Chrome it skips copies from private windows when macOS reports them. A page’s Copy button in Safari can still put text in the history.
 - **Leave an app out.** Right-click a clip and choose **Never Save from** and the name of its app. The settings have the list.
 
 ## Making it yours

@@ -242,6 +242,96 @@ pub(super) fn behaviour(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path)
 
 pub static NO_HISTORY_METHOD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+static REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let the main thread add a marker between the item list and the named pasteboard.
+pub fn after_items() {
+    if LOOK.load(Relaxed) > 0 && LOOK.fetch_sub(1, Relaxed) == 1 {
+        WAITING.store(true, Relaxed);
+        while WAITING.load(Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+thread_local! {
+    static REPLACE_AT_PAGE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Another app copies during the last look at the page of the first one.
+pub fn replace_at_page(board: &NSPasteboard) {
+    if REPLACE_AT_PAGE.take() {
+        write_items(board, &[&[(uti::TEXT, b"seconda"), ("org.nspasteboard.ConcealedType", b"")]]);
+    }
+}
+
+fn changing_markers(mtm: MainThreadMarker, board: &NSPasteboard) {
+    // SAFETY: plain initializer.
+    let slow: Retained<SlowApp> = unsafe { msg_send![SlowApp::alloc(mtm), init] };
+    let concealed = "org.nspasteboard.ConcealedType";
+    for (look, skip, mark) in [
+        (1, false, concealed),
+        (1, true, concealed),
+        (1, true, "org.nspasteboard.TransientType"),
+        (2, false, concealed),
+    ] {
+        if skip {
+            app().pause_until(Settings::UNTIL_NEXT_COPY);
+        }
+        board.clearContents();
+        if look == 1 {
+            let item = NSPasteboardItem::new();
+            item.setDataProvider_forTypes(
+                objc2::runtime::ProtocolObject::from_ref(&*slow),
+                &NSArray::from_slice(&[&*NSString::from_str(uti::TEXT)]),
+            );
+            board.writeObjects(&NSArray::from_retained_slice(&[objc2::runtime::ProtocolObject::from_retained(item)]));
+        } else {
+            board.setString_forType(ns_string!("nascosta"), &NSString::from_str(uti::TEXT));
+            HELD.store(board.changeCount(), Relaxed);
+        }
+        let count = board.changeCount();
+        REQUESTS.store(0, Relaxed);
+        LOOK.store(look, Relaxed);
+        app().check_pasteboard(origin("Safari"));
+        check!("between the two lists of types", wait(mtm, &|| WAITING.load(Relaxed)));
+        board.setString_forType(ns_string!(""), &NSString::from_str(mark));
+        check!("the late marker belongs to this copy", board.changeCount() == count);
+        WAITING.store(false, Relaxed);
+        if look == 2 {
+            wait(mtm, &|| app().waiting() == 0);
+            board.clearContents();
+            HELD.store(0, Relaxed);
+        }
+        wait(mtm, &|| app().pending() == 0);
+        check!(
+            format!("late {mark} at look {look}, skipping {skip}: no request or saved text"),
+            REQUESTS.load(Relaxed) == 0 && titles("").is_empty() && app().paused() == (mark != concealed)
+        );
+        if app().paused() {
+            app().pause_until(0);
+        }
+        app().store().clear().unwrap();
+    }
+
+    for remote in [false, true] {
+        let mut data = vec![(uti::TEXT, &b"prima"[..]), (uti::CHROMIUM_SOURCE, b"https://example.org")];
+        if remote {
+            data.push(("com.apple.is-remote-clipboard", b""));
+        }
+        REPLACE_AT_PAGE.set(true);
+        copy(mtm, board, "Chrome", &[&data]);
+        look_at_board(mtm, "Safari");
+        check!(
+            format!("a change during the last page check cannot reject the previous copy, remote {remote}"),
+            !REPLACE_AT_PAGE.get() && titles("") == ["prima"]
+        );
+        app().store().clear().unwrap();
+    }
+}
+
 /// On a pasteboard of our own, what a private window asks of macOS.
 fn expires(board: &NSPasteboard) -> bool {
     if !board.respondsToSelector(objc2::sel!(_setExpirationDate:))
@@ -269,6 +359,7 @@ fn private_copies(mtm: MainThreadMarker, board: &NSPasteboard, skipping: bool) {
         }
         return;
     }
+    REQUESTS.store(0, Relaxed);
     let text = NSString::from_str(uti::TEXT);
     // SAFETY: plain initializer.
     let slow: Retained<SlowApp> = unsafe { msg_send![SlowApp::alloc(mtm), init] };
@@ -280,7 +371,9 @@ fn private_copies(mtm: MainThreadMarker, board: &NSPasteboard, skipping: bool) {
     look_at_board(mtm, "Safari");
     check!(
         "nothing is said and the provider never gave its password",
-        !app().troubles().has(Trouble::Late) && !crate::pasteboard::marked(&crate::pasteboard::types(board))
+        !app().troubles().has(Trouble::Late)
+            && REQUESTS.load(Relaxed) == 0
+            && !crate::pasteboard::marked(&crate::pasteboard::types(board))
     );
     copy(mtm, board, "Safari", &[&[(uti::TEXT, b"pubblica")]]);
     check!("the next copy is saved", titles("") == ["pubblica"]);
@@ -344,6 +437,7 @@ fn private_copies(mtm: MainThreadMarker, board: &NSPasteboard, skipping: bool) {
 pub(super) fn odd_copies(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().store().clear().expect("cleared");
     app().apply(Settings::default());
+    changing_markers(mtm, board);
     private_copies(mtm, board, false);
     let kinds = |id: i64| -> Vec<(u32, String)> {
         app().store().representations(id).expect("contents").into_iter().map(|r| (r.item, r.uti)).collect()
@@ -496,6 +590,7 @@ define_class!(
     unsafe impl NSPasteboardItemDataProvider for SlowApp {
         #[unsafe(method(pasteboard:item:provideDataForType:))]
         fn provide(&self, board: Option<&NSPasteboard>, item: &NSPasteboardItem, kind: &NSString) {
+            REQUESTS.fetch_add(1, Relaxed);
             let (marker, data) = match kind.to_string().as_str() {
                 uti::CHROMIUM_SOURCE => return,
                 uti::HTML => (uti::CHROMIUM_SOURCE, PASSWORD_PAGE),

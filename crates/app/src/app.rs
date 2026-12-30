@@ -1075,15 +1075,17 @@ impl App {
         match answer {
             Answer::Copy(mut copy) => {
                 // The marker may have come after the last look of the thread.
-                let same = is_last && v.board.changeCount() == count;
-                let types = if same { pasteboard::types(&v.board) } else { Vec::new() };
-                let private = same && (pasteboard::marked(&types) || pasteboard::asks_to_stay_out(&v.board, &types));
-                let wanted = reading.wanted && !private && self.may_store(reading.origin.id.as_deref(), reading.taken);
+                let types = if is_last { pasteboard::types(&v.board) } else { Vec::new() };
+                let private = is_last && (pasteboard::marked(&types) || pasteboard::asks_to_stay_out(&v.board, &types));
                 // So may the address of a page, which only a thread can read.
-                let new_page = same
-                    && pasteboard::has_page(&types)
+                let page = pasteboard::has_page(&types)
                     && incoming::paged_now(&v.board, count)
                         .is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item)));
+                // Either look can have met the next copy. Neither decides for this one.
+                let same = is_last && v.board.changeCount() == count;
+                let new_page = same && page;
+                let wanted =
+                    reading.wanted && !(same && private) && self.may_store(reading.origin.id.as_deref(), reading.taken);
                 if wanted && !new_page {
                     let Copy { capture, kind, thumb, .. } = &mut *copy;
                     if let Some(id) = self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false)
@@ -1102,7 +1104,9 @@ impl App {
             Answer::TooLarge if reading.wanted && is_last => self.left_out(Trouble::TooLarge, count),
             Answer::IsACopy(true) if reading.wanted => {
                 // The program may have said only now that it was there for a moment.
-                let passing = is_last && pasteboard::is_a_copy(&pasteboard::types(&v.board)) == Some(false);
+                let passing = is_last
+                    && pasteboard::is_a_copy(&pasteboard::types(&v.board)) == Some(false)
+                    && v.board.changeCount() == count;
                 if !passing {
                     self.end_skipping();
                 }

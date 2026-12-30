@@ -47,7 +47,7 @@
 - **Your look.** Light, dark or like the Mac, with the color, the lines per clip and the text size you prefer. The settings show a sample while you choose.
 - **A panel that fits.** Drag it by any empty spot to move it, or by an edge to resize it, and it opens that way from then on. A button takes it back to its usual place and size.
 - **Quiet.** The menu bar icon blinks when something is saved, or when you choose a clip. If something cannot be saved it turns into a warning, and its menu says what. Sound and notifications are there, off by default. If you like sounds, choose one from a menu of nine, all short. Pasting several clips one by one, another sound tells you that you have reached the last.
-- **Ten languages:** English, Italian, German, Spanish, French, Brazilian Portuguese, Dutch, Polish, Japanese and simplified Chinese. Copylatch follows your Mac, or you choose one in the settings.
+- **Ten languages:** English, Italian, German, Spanish, French, Brazilian Portuguese, Dutch, Polish, Japanese and simplified Chinese. Copylatch follows your Mac, or you choose one in the settings. You can [help with a translation](https://github.com/Antka5/Copylatch/issues/new?template=language.yml), or propose another language.
 - **VoiceOver.** The arrows read each clip, a search says how many there are, and every row offers what can be done with it.
 - **Settings that move.** Export them to a file and import them again, on this Mac or another one.
 - **Updates.** Once a day it looks for a new version and offers it: install, skip or decide later. You can also check by hand, or turn the daily check off.

@@ -589,6 +589,51 @@ mod tests {
     }
 
     #[test]
+    fn translations_keep_numbers_and_shortcut_symbols_in_promises() {
+        let marks = include_str!("en.rs").lines().map(str::trim).collect::<Vec<_>>();
+        let mut fields = marks
+            .windows(2)
+            .filter_map(|pair| {
+                let (field, value) = pair[1].split_once(':')?;
+                (pair[0] == "// Promise." && value.trim_start().starts_with('"')).then_some(field)
+            })
+            .collect::<Vec<_>>();
+        fields.sort_unstable();
+        let signs = |text: &str| {
+            let mut signs = text
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>();
+            signs.extend(text.chars().filter(|c| "⇧⌘⌫⌥".contains(*c)).map(|c| c.to_string()));
+            signs.sort_unstable();
+            signs
+        };
+        macro_rules! promises {
+            ($($field:ident),+ $(,)?) => {{
+                let mut expected = [$(stringify!($field)),+];
+                expected.sort_unstable();
+                assert_eq!(fields, expected, "the marked plain strings must all be checked");
+                for language in Language::ALL {
+                    $(assert_eq!(signs(language.strings().$field), signs(Language::English.strings().$field),
+                        "{language:?}: {}", stringify!($field));)+
+                }
+            }};
+        }
+        promises!(
+            allow_note,
+            clear_detail,
+            confidential_note,
+            delete_history,
+            hide_secrets_note,
+            import_question,
+            limits_note,
+            read_images_note,
+            uninstall_detail,
+        );
+    }
+
+    #[test]
     fn the_search_understands_its_own_menu() {
         let days = [Days::Ago(0), Days::Ago(1), Days::Last(7), Days::Last(30)].map(Some);
         for l in Language::ALL {

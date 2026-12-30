@@ -17,7 +17,7 @@ Press ⇧⌘C, find what you copied, paste it.
 - **Pastes one by one.** Choose several clips and press ⌥↩: each ⌘V gives the next, so you can fill in a form without going back to the list.
 - **Asks for no permission**, unless you want it to press ⌘V for you.
 - **Private.** No account, no statistics. Passwords are left out when the app or the browser lets Copylatch recognize them, [which is not always](#privacy). The history is not encrypted.
-- **Native.** Rust and AppKit, no web view. Ten languages, and VoiceOver.
+- **Native.** Rust and AppKit, no web view. Ten languages, and VoiceOver. [Help with a language](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
 
 > [!NOTE]
 > **macOS blocks Copylatch the first time you open it**, because it is not notarized by Apple. That takes a paid membership, which this free project does not have. [How to open it](#install).

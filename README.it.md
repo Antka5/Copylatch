@@ -17,7 +17,7 @@ Premi ⇧⌘C, trova quello che hai copiato, incollalo.
 - **Incolla uno alla volta.** Scegli più elementi e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare all'elenco.
 - **Non chiede permessi**, a meno che tu non voglia farle premere ⌘V al posto tuo.
 - **Privata.** Nessun account, nessuna statistica. Le password restano fuori quando l'app o il browser permettono a Copylatch di riconoscerle, [e non succede sempre](#privacy). La cronologia non è cifrata.
-- **Nativa.** Rust e AppKit, nessuna pagina web al suo interno. Dieci lingue, e VoiceOver.
+- **Nativa.** Rust e AppKit, nessuna pagina web al suo interno. Dieci lingue, e VoiceOver. [Aiuta con una lingua](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
 
 > [!NOTE]
 > **La prima volta che la apri, macOS blocca Copylatch**, perché non è autenticata da Apple. Serve un abbonamento a pagamento, che questo progetto gratuito non ha. [Come aprirla](#installazione).

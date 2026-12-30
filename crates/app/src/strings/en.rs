@@ -185,6 +185,7 @@ pub const STRINGS: Strings = Strings {
     quit: "Quit Copylatch",
 
     clear_question: "Clear the history?",
+    // Promise.
     clear_detail: "Pinned clips are kept. This cannot be undone.",
     clear: "Clear",
     cancel: "Cancel",
@@ -257,6 +258,7 @@ pub const STRINGS: Strings = Strings {
     may_paste: "Allowed to paste",
     may_not_paste: "Needs your permission to paste",
     allow: "Allow…",
+    // Promise.
     allow_note: "Opens System Settings. If Copylatch is not in the list, press + and choose it.",
     remove_format: "Remove formatting from texts",
     remove_format_note: "Hold ⇧ while choosing to keep it. Images and files stay as they are.",
@@ -278,8 +280,11 @@ pub const STRINGS: Strings = Strings {
     import_note: "The settings in the file replace the current ones, and the apps it never saves from are added to yours. New limits for the history apply after a few minutes.",
     // When the file turns off the updates or turns on pasting: what it does, with the name of
     // the setting, and two buttons. The first leaves those changes out.
+    // Promise.
     import_question: "Import everything in this file?",
+    // Promise.
     turns_off: |name| format!("The file turns off “{name}”."),
+    // Promise.
     turns_on: |name| format!("The file turns on “{name}”."),
     import_rest: "Import the Rest",
     import_all: "Import All",
@@ -321,11 +326,13 @@ pub const STRINGS: Strings = Strings {
     also_save: "Also save",
     text_in_images: "Text in images",
     read_images: "Recognize text to search and copy it",
+    // Promise.
     read_images_note: "This happens on your Mac, and nothing is sent anywhere.",
     keep_text: "Keep text for",
     keep_images: "Keep images for",
     keep_files: "Keep files for",
     use_at_most: "Maximum space",
+    // Promise.
     limits_note: "New limits apply after a few minutes. Pinned clips are always kept.",
     clear_on_quit: "Clear the history when quitting",
     clear_on_quit_note: "Also when you log out, restart or shut down, but not when an update restarts Copylatch. Pinned clips are kept. A large history may stay on disk until the next launch.",
@@ -365,8 +372,10 @@ pub const STRINGS: Strings = Strings {
     ignored_apps: "Never save from",
     add: "Add…",
     remove: "Remove",
+    // Promise.
     confidential_note: "Content marked as confidential by password managers is never saved, whatever the app.",
     hide_secrets: "Hide keys and card numbers",
+    // Promise.
     hide_secrets_note: "They appear as dots, go away after 10 minutes and are never saved in the history, unless you keep or pin them.",
 
     // Settings, About.
@@ -378,7 +387,9 @@ pub const STRINGS: Strings = Strings {
     // The question before uninstalling: two of these have a check box, and "Uninstall"
     // is a button. The last five are for when something goes wrong.
     uninstall_question: "Uninstall Copylatch?",
+    // Promise.
     uninstall_detail: "Copylatch moves to the Trash, no longer opens at login and gives up its permission to paste. What you delete cannot be recovered. What you keep is there if you install Copylatch again.",
+    // Promise.
     delete_history: "Delete the history, pinned clips too",
     delete_settings: "Delete the settings",
     uninstall_now: "Uninstall",

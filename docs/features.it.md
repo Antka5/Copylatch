@@ -47,7 +47,7 @@
 - **Come piace a te:** chiara, scura o come il Mac, con il colore, le righe per elemento e la dimensione del testo che preferisci. Mentre scegli, le impostazioni mostrano un esempio.
 - **Un pannello su misura.** Trascinalo da un punto vuoto per spostarlo o da un bordo per ridimensionarlo: da lì in poi si apre così. Un pulsante lo riporta al suo posto e alle dimensioni di sempre.
 - **Non disturba:** l'icona lampeggia a ogni copia, anche quando ne riprendi una vecchia. Se qualcosa non si può salvare diventa un avviso, e il suo menu dice che cosa. Suono e notifiche ci sono, ma partono spenti. Se ti piacciono i suoni, ne scegli uno da un menu di nove, tutti brevi. Quando incolli più elementi uno alla volta, un altro suono ti dice che sei arrivato all'ultimo.
-- **Dieci lingue:** italiano, inglese, tedesco, spagnolo, francese, portoghese brasiliano, olandese, polacco, giapponese e cinese semplificato. Copylatch segue quella del Mac, oppure la scegli nelle impostazioni.
+- **Dieci lingue:** italiano, inglese, tedesco, spagnolo, francese, portoghese brasiliano, olandese, polacco, giapponese e cinese semplificato. Copylatch segue quella del Mac, oppure la scegli nelle impostazioni. Puoi [aiutare con una traduzione](https://github.com/Antka5/Copylatch/issues/new?template=language.yml), o proporre un’altra lingua.
 - **VoiceOver.** Le frecce leggono ogni elemento, una ricerca dice quanti ce ne sono e ogni riga offre quello che ci puoi fare.
 - **Impostazioni da portare con te.** Le esporti in un file e le importi di nuovo, su questo Mac o su un altro.
 - **Aggiornamenti.** Una volta al giorno cerca una nuova versione e te la propone: la installi, la salti o decidi più tardi. Puoi anche cercarla a mano o disattivare la ricerca automatica.

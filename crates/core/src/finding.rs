@@ -685,6 +685,8 @@ mod tests {
             steps.collect::<Result<Vec<_>>>().unwrap().join("; ")
         };
         assert_eq!(plan(BY_DATE), "SCAN clips USING COVERING INDEX clips_by_time");
+        let maximum = plan(crate::store::PIN_SQL);
+        assert!(maximum.contains("USING COVERING INDEX clips_pinned"), "{maximum}");
         let pinned = plan(PINNED);
         assert!(pinned.starts_with("SEARCH p USING COVERING INDEX clips_pinned"), "{pinned}");
         assert!(pinned.contains("SEARCH c USING INTEGER PRIMARY KEY"), "{pinned}");

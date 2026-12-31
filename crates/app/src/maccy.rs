@@ -124,16 +124,20 @@ impl Import {
     }
 
     pub fn deleting(&self, ids: &[i64]) {
-        if let Some(r) = self.running.borrow_mut().as_mut().filter(|r| r.file) {
-            r.deleted.pending.extend(ids);
+        let failed = self
+            .running
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|r| r.file && r.deleted.deleting(&app().store(), ids).is_err());
+        if failed {
+            self.finish(End::Stopped, Left::default());
         }
     }
 
     pub fn restored(&self, ids: &[i64]) {
         if let Some(r) = self.running.borrow_mut().as_mut() {
             for id in ids {
-                r.deleted.before.remove(id);
-                r.deleted.pending.remove(id);
+                r.deleted.restore(*id);
             }
         }
     }
@@ -412,7 +416,10 @@ fn prepare(mut found: Found, names: &mut HashMap<String, Option<String>>, portab
         let copy = incoming::prepare(found.capture, Vec::new());
         (found.capture, found.thumb) = (copy.capture, copy.thumb);
     }
-    Item { secret: secret_in(&found.capture, found.kind).is_some(), clip: found.into() }
+    Item {
+        secret: secret_in(&found.capture, found.kind).is_some(),
+        clip: if portable { Ready::from_file(found) } else { found.into() },
+    }
 }
 
 /// As macOS shows it. Nothing for an app that is no longer there.

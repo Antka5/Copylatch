@@ -1747,6 +1747,54 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     app().clear();
     app().finish_erasing();
 
+    for case in ["pending", "erased", "undo", "expired", "markup", "plain"] {
+        let card = "4539 1488 0343 6467";
+        let secret = copylatch_core::secrets::find(card).unwrap();
+        let mut reps = vec![rep(
+            0,
+            uti::TEXT,
+            if matches!(case, "markup" | "plain") { b"label".to_vec() } else { card.as_bytes().to_vec() },
+        )];
+        if matches!(case, "markup" | "plain") {
+            reps.push(rep(0, uti::HTML, format!("<b>{card}</b>{}", " ".repeat(65000)).into_bytes()));
+        }
+        let (c, k) = Capture { reps: reps.clone(), ..Default::default() }.normalize().unwrap();
+        if case == "plain" {
+            reps.truncate(1);
+        }
+        let id = put(reps, now);
+        app().store().set_pinned(id, true).unwrap();
+        save();
+        check!("saved a pinned twin", app().exports().finish());
+        unpin_all();
+        app().clear();
+        app().finish_erasing();
+        let clock = if case == "expired" { 0 } else { system::steady() };
+        let id = app().store_mut().insert_hidden(&c, k, &secret, now, clock, &[]).unwrap().id;
+        STEPS.store(0, Relaxed);
+        load();
+        if case == "expired" {
+            app().let_expired_go();
+        } else {
+            if matches!(case, "pending" | "undo") {
+                app().open_panel(false);
+            }
+            app().delete(&[id]);
+            if case == "undo" {
+                app().undo();
+            }
+        }
+        STEPS.store(u32::MAX, Relaxed);
+        let allowed = matches!(case, "undo" | "expired");
+        let done = if allowed { said(&(t.imported)(1)) } else { said(t.nothing_new) };
+        app().close_panel();
+        app().finish_erasing();
+        check!(format!("hidden twin during import: {case}"), done && titles("").len() == usize::from(allowed));
+        unpin_all();
+        app().clear();
+        app().finish_erasing();
+    }
+
     // Nor may a pin in the file keep a clip taken with Copy and Delete.
     let once = put(vec![rep(0, uti::TEXT, b"once".to_vec())], now);
     app().store().set_pinned(once, true).unwrap();

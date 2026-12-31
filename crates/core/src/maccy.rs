@@ -74,17 +74,27 @@ impl Found {
 pub struct Ready {
     found: Found,
     print: [u8; 32],
+    whole: Option<[u8; 32]>,
     words: Words,
 }
 
 impl From<Found> for Ready {
     fn from(found: Found) -> Ready {
         let (c, kind) = (&found.capture, found.kind);
-        Ready { print: c.fingerprint(kind), words: Words::of(c, kind), found }
+        Ready { whole: None, print: c.fingerprint(kind), words: Words::of(c, kind), found }
     }
 }
 
 impl Ready {
+    /// Hash on the file reader thread, before filtering source pages.
+    pub fn from_file(found: Found) -> Self {
+        let mut ready = Self::from(found);
+        if matches!(ready.found.kind, Kind::Text | Kind::Link) {
+            ready.whole = Some(ready.found.capture.whole_fingerprint());
+        }
+        ready
+    }
+
     pub fn found(&self) -> &Found {
         &self.found
     }
@@ -375,6 +385,41 @@ pub struct Deletions {
     /// A later deletion can still be waiting for its turn on disk.
     pub pending: HashSet<i64>,
     pub(crate) since: HashSet<[u8; 32]>,
+    // Only in memory, keyed by ID so Undo can withdraw exactly one deletion.
+    hidden: HashMap<i64, ([u8; 32], [u8; 32])>,
+}
+
+impl Deletions {
+    pub fn restore(&mut self, id: i64) {
+        self.before.remove(&id);
+        self.pending.remove(&id);
+        self.hidden.remove(&id);
+    }
+
+    /// Take the real identities before let_go discards them. Expiration never calls this.
+    pub fn deleting(&mut self, store: &Store, ids: &[i64]) -> Result<()> {
+        self.pending.extend(ids);
+        if store.may_hold_hidden() {
+            let mut query = store.db.prepare("SELECT clip, fingerprint FROM held")?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                if self.pending.contains(&id) && !self.hidden.contains_key(&id) {
+                    // For large rich text only the plain representation may have survived.
+                    let kept = Capture { reps: store.representations(id)?, ..Default::default() };
+                    self.hidden.insert(id, (row.get(1)?, kept.whole_fingerprint()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn excludes(&self, clip: &Ready) -> bool {
+        self.since.contains(&clip.print)
+            || self.hidden.values().any(|&(original, kept)| {
+                original == clip.print || clip.whole.is_some_and(|whole| whole == original || whole == kept)
+            })
+    }
 }
 
 impl Store {
@@ -423,7 +468,7 @@ impl Store {
         let (mut new, mut over, mut pinned) = (0, 0, Vec::new());
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
-            if deleted.since.contains(print) {
+            if deleted.excludes(clip) {
                 continue;
             }
             forget_cleared(&tx, print, clearing)?;
@@ -477,7 +522,7 @@ impl Store {
 }
 
 fn add_found(tx: &Transaction, clip: &Ready, bytes: usize) -> Result<i64> {
-    let Ready { found: f, print, words } = clip;
+    let Ready { found: f, print, words, .. } = clip;
     let id = add(tx, &f.capture, f.kind, words, f.thumb.as_ref(), print, bytes, f.last_at)?;
     tx.execute("UPDATE clips SET first_at = ?2, copies = ?3 WHERE id = ?1", params![id, f.first_at, f.copies])?;
     fill(tx, id, &f.capture)?;

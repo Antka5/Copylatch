@@ -1202,10 +1202,13 @@ pub(crate) fn add(
     Ok(id)
 }
 
+/// Without the condition on the others, the index of the pinned ones would not be used.
+pub(crate) const PIN_SQL: &str = "UPDATE clips
+    SET pin = (SELECT COALESCE(MAX(pin), 0) + 1 FROM clips WHERE pin IS NOT NULL) WHERE id = ?1 AND pin IS NULL";
+
 /// Pins a clip after the others, if it is `there`. One that is pinned already stays in its place.
 pub(crate) fn pin(db: &Connection, id: i64, there: &str) -> Result<bool> {
-    let sql = "UPDATE clips SET pin = (SELECT COALESCE(MAX(pin), 0) + 1 FROM clips) WHERE id = ?1 AND pin IS NULL";
-    db.execute(&format!("{sql} AND {there}"), [id]).map(|rows| rows != 0)
+    db.execute(&format!("{PIN_SQL} AND {there}"), [id]).map(|rows| rows != 0)
 }
 
 /// Gives a name to a clip that is `there`, or takes it away with an empty one.

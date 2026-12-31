@@ -164,7 +164,15 @@ fn remove_clone(folder: &Path, opened: &fs::File) -> io::Result<()> {
     // SAFETY: fd stays open throughout. Every name is a single nul-terminated component.
     if unsafe { libc::fstatat(fd, name.as_ptr(), marker.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
         let e = io::Error::last_os_error();
-        return if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) };
+        if e.kind() != io::ErrorKind::NotFound {
+            return Err(e);
+        }
+        // Empty, it holds nothing of anybody's, and it would block every export: the disk was
+        // full, or the app ended, just before the marker was made or after it was removed.
+        if still_here(folder, opened).is_ok() {
+            let _ = fs::remove_dir(folder);
+        }
+        return Ok(());
     }
     // SAFETY: fstatat succeeded above.
     let marker = unsafe { marker.assume_init() };
@@ -208,6 +216,18 @@ pub(crate) fn new_snapshot(folder: &Path) -> io::Result<fs::File> {
     // SAFETY: exclusive ownership of the descriptor returned by openat.
     unsafe { libc::close(marker) };
     Ok(opened)
+}
+
+#[test]
+fn an_empty_folder_without_its_marker_does_not_block_exports() {
+    let dir = std::env::temp_dir().join(format!("copylatch-marker-{}", std::process::id()));
+    let folder = dir.join("Export");
+    fs::create_dir_all(&folder).unwrap();
+    // A full disk or a crash, before the marker was there or after it was gone.
+    clean(&dir).unwrap();
+    let retry = new_snapshot(&folder);
+    fs::remove_dir_all(&dir).unwrap();
+    assert!(retry.is_ok());
 }
 
 /// No open/close of the live files here: that would drop SQLite's process locks.

@@ -70,22 +70,41 @@ impl Found {
     }
 }
 
+/// What a clip is also known as, with its formats or without them: whoever deletes one of the
+/// two while a file comes in does not want the other. Never written.
+type Known = ([u8; 32], Option<[u8; 32]>);
+
 /// One that is ready to be stored, with what would take long on the main thread.
 pub struct Ready {
     found: Found,
     print: [u8; 32],
     whole: Option<[u8; 32]>,
+    other: Option<Box<Known>>,
     words: Words,
 }
 
 impl From<Found> for Ready {
     fn from(found: Found) -> Ready {
         let (c, kind) = (&found.capture, found.kind);
-        Ready { whole: None, print: c.fingerprint(kind), words: Words::of(c, kind), found }
+        Ready { other: None, whole: None, print: c.fingerprint(kind), words: Words::of(c, kind), found }
     }
 }
 
 impl Ready {
+    /// The same clip with its words in place of its formats.
+    pub fn with_words(&self, found: Found) -> Self {
+        let mut clean = Self::from_file(found);
+        clean.other = Some(Box::new((self.print, self.whole)));
+        clean
+    }
+
+    /// For one that has a text, and may lose its formats.
+    pub fn may_lose(&mut self, goes: impl Fn(&Representation) -> bool) {
+        if self.whole.is_some() {
+            self.other = Some(Box::new((self.print, Some(self.found.capture.fingerprint_of(|r| !goes(r))))));
+        }
+    }
+
     /// Hash on the file reader thread, before filtering source pages.
     pub fn from_file(found: Found) -> Self {
         let mut ready = Self::from(found);
@@ -415,10 +434,14 @@ impl Deletions {
     }
 
     fn excludes(&self, clip: &Ready) -> bool {
-        self.since.contains(&clip.print)
-            || self.hidden.values().any(|&(original, kept)| {
-                original == clip.print || clip.whole.is_some_and(|whole| whole == original || whole == kept)
-            })
+        let matches = |print, whole: Option<[u8; 32]>| {
+            self.since.contains(&print)
+                || self
+                    .hidden
+                    .values()
+                    .any(|&(original, kept)| original == print || whole.is_some_and(|w| w == original || w == kept))
+        };
+        matches(clip.print, clip.whole) || clip.other.as_deref().is_some_and(|&(p, w)| matches(p, w))
     }
 }
 
@@ -469,6 +492,15 @@ impl Store {
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
             if deleted.excludes(clip) {
+                continue;
+            }
+            if !deleted.pending.is_empty()
+                && let Some((other, _)) = clip.other.as_deref()
+                && let Some(id) = tx
+                    .query_row("SELECT id FROM clips WHERE fingerprint = ?1", [&other[..]], |r| r.get::<_, i64>(0))
+                    .optional()?
+                && deleted.pending.contains(&id)
+            {
                 continue;
             }
             forget_cleared(&tx, print, clearing)?;

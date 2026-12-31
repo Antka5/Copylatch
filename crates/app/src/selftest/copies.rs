@@ -1262,6 +1262,91 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
             && !written(&key("4444"))
     });
     let picture = painting(20, 20, 7, NSBitmapImageFileType::PNG);
+    let token = key("8844");
+    let html = format!("<a href=\"https://example.com/{token}\">open</a>");
+    let rtf = format!(r#"{{\rtf1{{\field{{\*\fldinst HYPERLINK "https://example.com/{token}"}}{{\fldrslt open}}}}}}"#);
+    let reps = || first().map(|c| app().store().representations(c.id).unwrap()).unwrap_or_default();
+    let plain = || reps().len() == 1 && reps()[0].uti == uti::TEXT && reps()[0].data == b"open";
+    start();
+    let rich: &[(&str, &[u8])] = &[(uti::TEXT, b"open"), (uti::HTML, html.as_bytes())];
+    copy(mtm, board, "Notes", &[rich]);
+    check!("a key in href leaves only words", plain() && !is_hidden() && !written(&token));
+    check!(
+        "each original format stays on the board",
+        rich.iter().all(|(t, b)| board.dataForType(&NSString::from_str(t)).is_some_and(|d| d.to_vec() == *b))
+    );
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"open"), (uti::HTML, b"<b>open</b>"), (uti::RTF, rtf.as_bytes())]]);
+    check!("a key only in the RTF takes the HTML away too", plain() && !written(&token));
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::RTF, rtf.as_bytes())]]);
+    check!("RTF without plain text keeps its words", plain() && !written(&token));
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::HTML, html.as_bytes())], &[(uti::TEXT, b"two"), (uti::HTML, b"<b>two</b>")]]);
+    check!(
+        "two items keep their words in order",
+        reps().iter().map(|r| (r.item, r.data.as_slice())).eq([(0, b"open".as_slice()), (1, b"two".as_slice())])
+    );
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::HTML, html.replace("open", "https://example.org").as_bytes())]]);
+    check!("HTML words can become a link", first().is_some_and(|c| c.kind == Kind::Link) && !written(&token));
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::HTML, format!("<!--(figma)-->{}", html.replace("open", "")).as_bytes())]]);
+    check!("a wordless object stays hidden", is_hidden() && !written(&token));
+    let shown = first().expect("a clip").id;
+    app().keep_hidden(shown);
+    check!("and is kept as it is", !is_hidden() && reps().len() == 1 && reps()[0].uti == uti::HTML);
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b" "), (uti::HTML, html.as_bytes())]]);
+    check!("a blank text gives way to the words", plain() && !is_hidden() && !written(&token));
+    start();
+    copy(
+        mtm,
+        board,
+        "Notes",
+        &[&[(uti::PNG, &picture), (uti::HTML, format!("{}{}", "x".repeat(17000), html).as_bytes())]],
+    );
+    check!("a picture loses its rich link", reps().len() == 1 && reps()[0].uti == uti::PNG && !written(&token));
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, one.as_bytes()), (uti::HTML, html.as_bytes())]]);
+    if let Some(c) = first() {
+        app().keep_hidden(c.id);
+    }
+    check!("keeping a key leaves out a second key", !is_hidden() && !written(&token) && reps().len() == 1);
+    start();
+    copy(
+        mtm,
+        board,
+        "Notes",
+        &[&[
+            (uti::TEXT, b"open"),
+            ("com.apple.webarchive", token.as_bytes()),
+            ("com.apple.flat-rtfd", token.as_bytes()),
+            ("public.url-name", token.as_bytes()),
+        ]],
+    );
+    check!("other formats never reach storage", plain() && !written(&token));
+    start();
+    let big = format!("{}{}", html, " ".repeat(1_000_000));
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"open"), (uti::HTML, big.as_bytes())]]);
+    check!("over 1 MB is not looked at", reps().len() == 2);
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"open"), (uti::HTML, big.as_bytes()), (uti::RTF, rtf.as_bytes())]]);
+    check!("a smaller RTF removes oversized HTML too", plain());
+    start();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"open"), (uti::HTML, html.replace(&token, "clean").as_bytes())]]);
+    check!("clean links stay formatted", reps().len() == 2);
+    hides(false);
+    copy(mtm, board, "Notes", &[rich]);
+    check!("with hiding off they stay also with a key", reps().iter().any(|r| r.data == html.as_bytes()));
+    let old = first().map(|c| c.id);
+    copy_only(board, &[rich]);
+    HELD.store(board.changeCount(), Relaxed);
+    app().check_pasteboard(origin("Notes"));
+    hides(true);
+    HELD.store(0, Relaxed);
+    wait(mtm, &|| app().pending() == 0);
+    check!("enabling while reading replaces old formats", plain() && first().map(|c| c.id) == old);
+    start();
     start();
     copy(mtm, board, "Safari", &[&[(uti::PNG, &picture), (uti::URL, page.as_bytes()), (uti::TEXT, page.as_bytes())]]);
     check!("and so does one in the address of a picture", {

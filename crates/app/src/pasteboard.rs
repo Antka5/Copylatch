@@ -122,12 +122,12 @@ pub enum Give {
     Unformatted,
 }
 
-fn is_format(rep: &Representation) -> bool {
+pub fn is_format(rep: &Representation) -> bool {
     matches!(rep.uti.as_str(), uti::HTML | uti::RTF)
 }
 
 /// The words of an item that came with no plain text, from its formatted one.
-fn unformatted(item: &[Representation]) -> Option<String> {
+pub fn unformatted(item: &[Representation]) -> Option<String> {
     let get = |kind| item.iter().find(|r| r.uti == kind).map(|r| r.data.as_slice());
     let html = get(uti::HTML).and_then(|data| std::str::from_utf8(data).ok()).map(html_words);
     html.filter(|words| !words.is_empty()).or_else(|| {

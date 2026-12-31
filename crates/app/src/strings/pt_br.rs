@@ -328,7 +328,7 @@ pub const STRINGS: Strings = Strings {
     remove: "Remover",
     confidential_note: "O conteúdo que os gerenciadores de senhas marcam como confidencial nunca é salvo, seja qual for o app.",
     hide_secrets: "Ocultar chaves e números de cartão",
-    hide_secrets_note: "Eles aparecem como pontos, somem após 10 minutos e nunca são salvos no histórico, a menos que você os mantenha ou fixe.",
+    hide_secrets_note: "Eles aparecem como pontos, somem após 10 minutos e nunca são salvos no histórico, a menos que você os mantenha ou fixe. Se um link em um texto formatado contiver um deles, só o texto sem formatação será salvo.",
 
     version: "Versão",
     code: "Ver no GitHub",

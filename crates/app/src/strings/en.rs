@@ -429,7 +429,7 @@ pub const STRINGS: Strings = Strings {
     confidential_note: "Content marked as confidential by password managers is never saved, whatever the app.",
     hide_secrets: "Hide keys and card numbers",
     // Promise.
-    hide_secrets_note: "They appear as dots, go away after 10 minutes and are never saved in the history, unless you keep or pin them.",
+    hide_secrets_note: "They appear as dots, go away after 10 minutes and are never saved in the history, unless you keep or pin them. If a link in a formatted text has one, only the plain text is saved.",
 
     // Settings, About.
     version: "Version",

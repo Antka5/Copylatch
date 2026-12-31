@@ -338,7 +338,7 @@ pub const STRINGS: Strings = Strings {
     remove: "Entfernen",
     confidential_note: "Inhalte, die Passwortmanager als vertraulich markieren, werden nie gesichert, egal aus welcher App.",
     hide_secrets: "Schlüssel und Kartennummern verbergen",
-    hide_secrets_note: "Sie erscheinen als Punkte, verschwinden nach 10 Minuten und werden nie im Verlauf gesichert, außer du behältst oder fixierst sie.",
+    hide_secrets_note: "Sie erscheinen als Punkte, verschwinden nach 10 Minuten und werden nie im Verlauf gesichert, außer du behältst oder fixierst sie. Enthält ein Link in einem formatierten Text so etwas, wird nur der Text ohne Format gesichert.",
 
     version: "Version",
     code: "Auf GitHub ansehen",

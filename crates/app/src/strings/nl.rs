@@ -332,7 +332,7 @@ pub const STRINGS: Strings = Strings {
     remove: "Verwijder",
     confidential_note: "Inhoud die wachtwoordbeheerders als vertrouwelijk markeren, wordt nooit bewaard, uit welke app dan ook.",
     hide_secrets: "Verberg sleutels en kaartnummers",
-    hide_secrets_note: "Ze verschijnen als puntjes, verdwijnen na 10 minuten en worden nooit in de geschiedenis bewaard, tenzij je ze behoudt of vastmaakt.",
+    hide_secrets_note: "Ze verschijnen als puntjes, verdwijnen na 10 minuten en worden nooit in de geschiedenis bewaard, tenzij je ze behoudt of vastmaakt. Als een link in opgemaakte tekst er een bevat, wordt alleen de tekst zonder opmaak bewaard.",
 
     version: "Versie",
     code: "Bekijk op GitHub",

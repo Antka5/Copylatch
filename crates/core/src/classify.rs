@@ -165,9 +165,14 @@ impl Capture {
     /// the address of a link: everything that was copied counts, and with what else it was in
     /// an item. Items count from 0, as in a history file, also when nothing was kept of one.
     pub(crate) fn whole_fingerprint(&self) -> [u8; 32] {
+        self.fingerprint_of(|_| true)
+    }
+
+    /// The same as if it had only these formats.
+    pub(crate) fn fingerprint_of(&self, stays: impl Fn(&Representation) -> bool) -> [u8; 32] {
         let mut h = Sha256::new();
         let (mut item, mut last) = (0, None);
-        for r in &self.reps {
+        for r in self.reps.iter().filter(|r| stays(r)) {
             item += u32::from(last.replace(r.item).is_some_and(|l| l != r.item));
             h.update(format!("{item}\0{}\0{}\0", r.uti, r.data.len()));
             h.update(&r.data);
@@ -348,7 +353,7 @@ pub fn html_words(mut html: &str) -> String {
     out
 }
 
-fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
+pub(crate) fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
     let tag = html.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     if !name.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '!' | '?')) {
@@ -368,7 +373,7 @@ fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
     Some((name, tag.starts_with('/'), end.map_or("", |i| &tag[i + 1..])))
 }
 
-fn html_entity(rest: &str) -> Option<(char, &str)> {
+pub(crate) fn html_entity(rest: &str) -> Option<(char, &str)> {
     let body = rest.strip_prefix('#').unwrap_or(rest);
     let end = rest.len() - body.len() + body.bytes().take_while(u8::is_ascii_alphanumeric).count();
     let tail = rest[end..].strip_prefix(';')?;

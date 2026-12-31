@@ -247,6 +247,11 @@ pub(super) fn importing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path,
         uti::CHROMIUM_SOURCE,
         key(4)
     );
+    keys += &format!(
+        "INSERT INTO ZHISTORYITEMCONTENT VALUES(10, 2, 1, 4, '{}', CAST('<a href=https://example.org/{}>uno</a>' AS BLOB));",
+        uti::HTML,
+        key(5)
+    );
     make_maccy(dir, &keys);
     copy(mtm, board, "Notes", &[&[(uti::TEXT, key(3).as_bytes())]]);
     let hidden = titles("").len() == 1;
@@ -255,6 +260,10 @@ pub(super) fn importing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path,
     check!(
         "keys stay in Maccy, but for a pinned one",
         over(&[&(t.imported)(2)]) && titles("") == [key(3), "uno".into()]
+    );
+    check!(
+        "Maccy: a key in a link leaves out the formats",
+        app().store().representations(rows("uno")[0].id).unwrap().iter().all(|r| r.uti != uti::HTML)
     );
     let bare = |id: i64| app().store().clip(id).ok().flatten().is_some_and(|c| c.source_url.is_none());
     check!("which takes the place of the hidden one, and no page has a key", hidden && bare(rows("uno")[0].id));
@@ -1584,6 +1593,66 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         app().store_mut().insert(&c, k, None, at).unwrap().id
     };
     let rep = |item, uti: &str, data: Vec<u8>| Representation { item, uti: uti.into(), data };
+    let signed = format!("<a href=https://example.org/{key}>open</a>");
+    let original = || put(vec![rep(0, uti::HTML, signed.as_bytes().to_vec())], now);
+    app().clear();
+    original();
+    save();
+    check!("saved HTML only", app().exports().finish());
+    app().clear();
+    load();
+    check!(
+        "a file brings only the words",
+        said(&(t.imported)(1)) && app().store().representations(newest()).unwrap()[0].uti == uti::TEXT
+    );
+    load();
+    check!("the clean copy comes in once", said(t.nothing_new));
+    for raw in [false, true] {
+        for pending in [false, true] {
+            app().clear();
+            let id = if raw { original() } else { put(vec![rep(0, uti::TEXT, b"open".to_vec())], now) };
+            STEPS.store(0, Relaxed);
+            load();
+            if pending {
+                app().open_panel(false);
+            }
+            app().delete(&[id]);
+            if !pending {
+                app().finish_erasing();
+            }
+            STEPS.store(u32::MAX, Relaxed);
+            let done = said(t.nothing_new);
+            app().close_panel();
+            app().finish_erasing();
+            check!(
+                format!("deletion wins over signed HTML, original {raw}, pending {pending}"),
+                done && titles("").is_empty()
+            );
+        }
+    }
+    app().clear();
+    original();
+    load();
+    check!("an old HTML clip remains beside the clean one", said(&(t.imported)(1)) && titles("").len() == 2);
+    app().clear();
+    let empty = format!("<!--(figma)-->{}", signed.replace("open", ""));
+    let id = put(vec![rep(0, uti::HTML, empty.into_bytes())], now);
+    app().store().set_pinned(id, true).unwrap();
+    save();
+    check!("saved the pinned object", app().exports().finish());
+    unpin_all();
+    app().clear();
+    load();
+    check!("a pinned object without words comes in as it is", {
+        said(&(t.imported)(1)) && app().store().representations(newest()).unwrap()[0].uti == uti::HTML
+    });
+    app().store().set_pinned(newest(), false).unwrap();
+    save();
+    check!("saved without the pin", app().exports().finish());
+    app().clear();
+    load();
+    check!("and otherwise it stays out", said(t.nothing_new) && titles("").is_empty());
+    app().clear();
     for pinned in [false, true] {
         let secret = put(vec![rep(0, uti::TEXT, key.as_bytes().to_vec())], now);
         app().store().set_pinned(secret, pinned).unwrap();
@@ -1762,6 +1831,11 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         reps.push(rich(1));
         reps
     };
+    // A copy loses this format before it is hidden, and the file still has it.
+    let with_link = |mut reps: Vec<Representation>| {
+        reps.push(rep(1, uti::HTML, format!("<a href='https://example.org/{key}'>label</a>").into_bytes()));
+        reps
+    };
     // What is in the file, what was hidden and deleted, and whether the first may come in.
     for (case, saved, hidden, allowed) in [
         ("pending", number(), number(), false),
@@ -1773,6 +1847,7 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         ("second item", second(key), second(key), false),
         ("second item, large", with_rich(second(key)), with_rich(second(key)), false),
         ("second item, as kept", second(key), with_rich(second(key)), false),
+        ("a link that goes", with_link(second(key)), second(key), false),
         ("another address", second("other"), second(key), true),
         ("another address, large", with_rich(second("other")), with_rich(second(key)), true),
     ] {

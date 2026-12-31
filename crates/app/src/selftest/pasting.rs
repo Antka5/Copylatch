@@ -395,6 +395,8 @@ pub(super) fn in_turn(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     let pastes = app().times_pasted();
     start(&["uno", "due"], none);
     check!("the first is pasted right away, if chosen so", app().times_pasted() == pastes + 1 && left() == 2);
+    // Nothing can be chosen while ⌘V is still to be pressed.
+    check!("⌘V is pressed", wait(mtm, &|| !app().is_pasting()));
     start(&["uno", "due"], command);
     check!("but not with command", app().times_pasted() == pastes + 1 && paste_all(2) == ["uno", "due"]);
     app().apply(Settings { paste_directly: false, ..app().settings() });

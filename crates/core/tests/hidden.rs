@@ -322,6 +322,27 @@ fn a_key_in_the_address_of_a_known_text_is_hidden_too() {
 }
 
 #[test]
+fn a_key_in_an_address_is_not_written_for_a_known_text_with_large_formats() {
+    let dir = TempDir::new("large-address");
+    for item in [0, 1] {
+        let mut s = Store::open(&dir.history()).unwrap();
+        let old = ordinary(&mut s, "ciao", 1);
+        let (mut c, kind, secret) = link(1);
+        let html = format!("<b>ciao</b>{}", " ".repeat(64_001));
+        c.reps.push(Representation { item, uti: uti::HTML.into(), data: html.into() });
+        c.reps.iter_mut().for_each(|r| r.item = item);
+        let new = s.insert_hidden(&c, kind, &secret, 2, CLOCK, &[]).unwrap().id;
+        assert!(!is_there(&dir.0, "ghp_"), "written, item {item}");
+        assert!(new != old && s.is_hidden(new).unwrap());
+        // What was hidden is still in what stays in memory, so also in what "Keep" writes.
+        s.keep_hidden(&[new]).unwrap();
+        let kept = s.representations(new).unwrap();
+        assert_eq!(kept, c.reps[..2]);
+        s.clear().unwrap();
+    }
+}
+
+#[test]
 fn a_kept_clip_is_whole_also_with_large_formats() {
     let dir = TempDir::new("large");
     let mut s = Store::open(&dir.history()).unwrap();

@@ -270,13 +270,15 @@ impl Store {
     }
 }
 
-/// What stays in memory of a copy: with large formats only the plain texts, and what an item
-/// has when it has no plain text.
+/// What stays in memory of a copy: with large formats only the plain texts and the addresses,
+/// and what an item has when it has no plain text. The key may be in an address: without it,
+/// this would look like an ordinary text, and the whole copy would be written as one.
 fn to_hold(c: &Capture) -> Vec<Representation> {
     let plain = |r: &Representation| r.uti == uti::TEXT;
     let formats: usize = c.reps.iter().filter(|r| !plain(r)).map(|r| r.data.len()).sum();
     let is_plain = |item| c.reps.iter().any(|r| r.item == item && plain(r));
-    c.reps.iter().filter(|r| formats <= FORMATS || plain(r) || !is_plain(r.item)).cloned().collect()
+    let stays = |r: &&Representation| formats <= FORMATS || plain(r) || r.uti == uti::URL || !is_plain(r.item);
+    c.reps.iter().filter(stays).cloned().collect()
 }
 
 /// An ordinary clip has just taken this fingerprint: the hidden one is not needed.

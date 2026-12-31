@@ -1771,7 +1771,7 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         ("plain", vec![label(0)], vec![label(0), rich(0)], false),
         ("second item", second(key), second(key), false),
         ("second item, large", with_rich(second(key)), with_rich(second(key)), false),
-        ("second item, plain", vec![label(1)], with_rich(second(key)), false),
+        ("second item, as kept", second(key), with_rich(second(key)), false),
         ("another address", second("other"), second(key), true),
         ("another address, large", with_rich(second("other")), with_rich(second(key)), true),
     ] {

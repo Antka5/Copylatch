@@ -1,7 +1,7 @@
 //! The history panel: search field, filters and list. Built when it opens and
 //! thrown away when it closes, so it costs no memory while hidden.
 
-use crate::app::{app, several_clips};
+use crate::app::{add_answers, alert, app, in_front_while, several_clips};
 use crate::icons;
 use crate::maccy;
 use crate::pasteboard::MAX_BYTES;
@@ -22,18 +22,18 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityMenuButtonRole, NSAppearanceCustomization,
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSButton, NSButtonType, NSColor, NSControlSize,
-    NSControlTextEditingDelegate, NSDragOperation, NSDraggingInfo, NSDraggingSession, NSEvent, NSEventMask,
-    NSEventModifierFlags, NSEventType, NSFocusRingType, NSFont, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSPanel,
-    NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypeString, NSPasteboardWriting,
-    NSPopUpMenuWindowLevel, NSScreen, NSScrollViewDidLiveScrollNotification, NSSearchField, NSSearchFieldDelegate,
-    NSStandardKeyBindingResponding, NSSystemColorsDidChangeNotification, NSTableColumn, NSTableRowView, NSTableView,
-    NSTableViewAnimationOptions, NSTableViewDataSource, NSTableViewDelegate, NSTableViewDropOperation,
-    NSTableViewStyle, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView, NSUserInterfaceItemIdentification,
-    NSView, NSViewBoundsDidChangeNotification, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectState,
-    NSVisualEffectView, NSWindowCollectionBehavior, NSWindowDelegate, NSWindowOrderingMode, NSWindowStyleMask,
-    NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+    NSAccessibility, NSAccessibilityButtonRole, NSAccessibilityMenuButtonRole, NSAlert, NSAlertFirstButtonReturn,
+    NSAppearanceCustomization, NSAutoresizingMaskOptions, NSBackingStoreType, NSBezelStyle, NSButton, NSButtonType,
+    NSColor, NSControlSize, NSControlTextEditingDelegate, NSDragOperation, NSDraggingInfo, NSDraggingSession, NSEvent,
+    NSEventMask, NSEventModifierFlags, NSEventType, NSFocusRingType, NSFont, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSPanel, NSPasteboard, NSPasteboardItem, NSPasteboardTypeFileURL, NSPasteboardTypeString,
+    NSPasteboardWriting, NSPopUpMenuWindowLevel, NSScreen, NSScrollViewDidLiveScrollNotification, NSSearchField,
+    NSSearchFieldDelegate, NSStandardKeyBindingResponding, NSSystemColorsDidChangeNotification, NSTableColumn,
+    NSTableRowView, NSTableView, NSTableViewAnimationOptions, NSTableViewDataSource, NSTableViewDelegate,
+    NSTableViewDropOperation, NSTableViewStyle, NSTextAlignment, NSTextField, NSTextFieldDelegate, NSTextView,
+    NSUserInterfaceItemIdentification, NSView, NSViewBoundsDidChangeNotification, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindowCollectionBehavior, NSWindowDelegate,
+    NSWindowOrderingMode, NSWindowStyleMask, NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
 };
 use objc2_app_kit::{NSAccessibilityCustomAction, NSAccessibilityRadioButtonRole, NSAccessibilityRadioGroupRole};
 use objc2_foundation::{
@@ -841,6 +841,42 @@ define_class!(
         #[unsafe(method(chipClicked:))]
         fn chip_clicked(&self, sender: &NSButton) { self.set_filter(sender.tag() as usize) }
 
+        #[unsafe(method(saveSearch:))]
+        fn save_search(&self, _: &NSMenuItem) {
+            let query = self.search_to_save();
+            if !app().settings().can_save_search(&query) { return app().beep() }
+            let mtm = self.mtm();
+            app().close_panel();
+            let (question, field) = Self::search_question(mtm, &query);
+            if in_front_while(mtm, || question.runModal()) == NSAlertFirstButtonReturn {
+                let mut settings = app().settings();
+                if settings.save_search(&field.stringValue().to_string(), &query) {
+                    app().apply(settings);
+                } else {
+                    app().beep();
+                }
+            }
+        }
+
+        #[unsafe(method(runSaved:))]
+        fn run_saved(&self, item: &NSMenuItem) {
+            let Some((_, query)) = saved_pair(item) else { return app().beep() };
+            self.ivars().filter.set(0);
+            self.mark_filter();
+            self.ivars().search.setStringValue(&NSString::from_str(&query));
+            self.search();
+            put_caret_at_end(&self.ivars().search);
+        }
+
+        #[unsafe(method(removeSearch:))]
+        fn remove_search(&self, item: &NSMenuItem) {
+            let Some(pair) = saved_pair(item) else { return app().beep() };
+            let mut s = app().settings();
+            let Some(i) = s.searches.iter().position(|p| *p == pair) else { return app().beep() };
+            s.searches.remove(i);
+            app().apply(s);
+        }
+
         #[unsafe(method(chooseType:))]
         fn choose_type(&self, item: &NSMenuItem) {
             self.ivars().filter.set(0);
@@ -1154,6 +1190,13 @@ fn put_caret_at_end(field: &NSTextField) {
     if let Some(e) = views::writer(field) {
         e.setSelectedRange(NSRange::new(e.string().length(), 0));
     }
+}
+
+/// A name can be reused and several names can have the same query.
+fn saved_pair(item: &NSMenuItem) -> Option<(String, String)> {
+    let pair = item.representedObject()?.downcast::<NSArray>().ok()?;
+    let mut strings = pair.iter().filter_map(|v| v.downcast_ref::<NSString>().map(|s| s.to_string()));
+    Some((strings.next()?, strings.next()?))
 }
 
 /// These clips, for a menu item or a button to carry.
@@ -3839,31 +3882,79 @@ impl Panel {
         menu
     }
 
-    /// Days and types that can be typed in the search.
+    pub(crate) fn search_to_save(&self) -> String {
+        let v = self.ivars();
+        let typed = v.search.stringValue().to_string();
+        match v.filter.get() {
+            0 => typed,
+            n => Query::with(&typed, tr().quick_types[n - 1], |q| q.kind.is_some()),
+        }
+    }
+
+    pub(crate) fn search_question(mtm: MainThreadMarker, query: &str) -> (Retained<NSAlert>, Retained<NSTextField>) {
+        let question = alert(mtm, tr().name_search, "", None);
+        let field = NSTextField::new(mtm);
+        field.setFrame(rect(0.0, 0.0, 280.0, 24.0));
+        field.setUsesSingleLineMode(true);
+        field.setStringValue(&NSString::from_str(query));
+        field.setAccessibilityLabel(Some(&NSString::from_str(tr().name_search)));
+        question.setAccessoryView(Some(&field));
+        add_answers(&question, tr().save, tr().cancel, false);
+        question.window().setInitialFirstResponder(Some(&field));
+        // SAFETY: the field belongs to the alert and needs no sender.
+        unsafe { field.selectText(None) };
+        (question, field)
+    }
+
+    /// The choices that write in the search, and the searches kept here.
     pub fn filter_menu(&self) -> Retained<NSMenu> {
         let mtm = self.mtm();
         let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
         let t = tr();
-        let section = |heading: &str, titles: &[&str], action: Sel| {
-            menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(heading), mtm));
-            for (i, title) in titles.iter().enumerate() {
-                // SAFETY: the action exists on this class, and this object outlives its views.
-                let item = unsafe {
-                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                        NSMenuItem::alloc(mtm),
-                        &NSString::from_str(title),
-                        Some(action),
-                        ns_string!(""),
-                    );
-                    item.setTarget(Some(self));
-                    item
-                };
-                item.setTag(i as NSInteger);
+        let add = |menu: &NSMenu, title: &str, action: Sel| {
+            // SAFETY: all actions below take a menu item and target this panel.
+            unsafe {
+                let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                    NSMenuItem::alloc(mtm),
+                    &NSString::from_str(title),
+                    Some(action),
+                    ns_string!(""),
+                );
+                item.setTarget(Some(self));
                 menu.addItem(&item);
+                item
+            }
+        };
+        let heading = |title: &str| menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(title), mtm));
+        let section = |title: &str, titles: &[&str], action: Sel| {
+            heading(title);
+            for (i, title) in titles.iter().enumerate() {
+                add(&menu, title, action).setTag(i as NSInteger);
             }
         };
         section(t.copied, &[t.today, t.yesterday, t.last_week, t.last_month, t.another_day], sel!(chooseDate:));
         section(t.type_title, &[t.emails, t.colors, t.phones], sel!(chooseType:));
+        let settings = app().settings();
+        let remove = NSMenu::new(mtm);
+        remove.setAutoenablesItems(false);
+        if !settings.searches.is_empty() {
+            heading(t.saved_searches);
+            for (name, query) in &settings.searches {
+                let pair = NSArray::from_retained_slice(&[NSString::from_str(name), NSString::from_str(query)]);
+                for item in [add(&menu, name, sel!(runSaved:)), add(&remove, name, sel!(removeSearch:))] {
+                    // SAFETY: the array owns both immutable strings.
+                    unsafe { item.setRepresentedObject(Some(&pair)) };
+                }
+            }
+        }
+        add(&menu, t.save_search, sel!(saveSearch:)).setEnabled(settings.can_save_search(&self.search_to_save()));
+        if !settings.searches.is_empty() {
+            let parent = NSMenuItem::new(mtm);
+            parent.setTitle(&NSString::from_str(t.remove));
+            menu.addItem(&parent);
+            parent.setSubmenu(Some(&remove));
+        }
         menu
     }
 
@@ -4511,6 +4602,11 @@ impl Panel {
     pub fn type_text(&self, s: &str) {
         self.ivars().search.setStringValue(&NSString::from_str(s));
         self.search();
+    }
+
+    #[cfg(feature = "self-test")]
+    pub fn listed_ids(&self) -> Vec<i64> {
+        self.ivars().entries.borrow().iter().filter_map(Entry::clip).collect()
     }
 
     pub fn count(&self) -> usize {

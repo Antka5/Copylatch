@@ -198,6 +198,21 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         };
         app().set_language(Some(l));
         app().open_panel(false);
+        let before = app().settings();
+        let mut saved = before.clone();
+        let name = "W".repeat(60);
+        saved.save_search(&name, "a");
+        app().apply(saved);
+        check!(format!("{} keeps a long saved name on screen", l.name()), {
+            app().with_panel(|p| {
+                let menu = p.filter_menu();
+                let width = p.windows().0.screen().unwrap().visibleFrame().size.width;
+                menu.size().width < width
+                    && menu.itemArray().iter().any(|i| i.title().to_string() == name)
+                    && menu.itemArray().iter().any(|i| i.submenu().is_some_and(|sub| sub.size().width < width))
+            }) == Some(true)
+        });
+        app().apply(before);
         app().with_panel(|p| p.select_first());
         see_preview(mtm);
         for (paste_directly, paused, plain_text, name) in [

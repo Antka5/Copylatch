@@ -1,5 +1,6 @@
 //! More specific searches over the existing titles of texts and links.
 use crate::text;
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shape {
@@ -21,6 +22,14 @@ impl Shape {
 fn email(s: &str) -> bool {
     let s = if text::prefix(s, 7).eq_ignore_ascii_case("mailto:") { &s[7..] } else { s };
     let Some((user, site)) = s.split_once('@') else { return false };
+    // A decomposed accent belongs to its letter. It cannot stand for a letter by itself.
+    let composed;
+    let (user, site) = if !s.is_ascii() && s.chars().any(is_combining_mark) {
+        composed = s.nfc().collect::<String>();
+        composed.split_once('@').unwrap()
+    } else {
+        (user, site)
+    };
     let Some((_, end)) = site.rsplit_once('.') else { return false };
     !user.is_empty()
         && !user.starts_with('.')
@@ -79,6 +88,16 @@ fn phone(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Shape::*;
+
+    #[test]
+    fn accents_in_addresses() {
+        for address in ["café@café.fr", "cafe\u{301}@cafe\u{301}.fr", "a@b.éé", "a@b.e\u{301}e\u{301}"] {
+            assert!(Email.fits(address), "{address}");
+        }
+        for address in ["\u{301}@example.org", "a@\u{301}.org", "a@b.\u{301}a", "a@b.e\u{301}"] {
+            assert!(!Email.fits(address), "{address}");
+        }
+    }
 
     #[test]
     fn one_address_or_number() {

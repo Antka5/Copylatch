@@ -3,6 +3,7 @@
 use crate::alone;
 use crate::collecting::Collecting;
 use crate::editor::{self, Editor};
+use crate::history_file::{self, Export};
 use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
 use crate::maccy::Import;
@@ -221,6 +222,7 @@ pub struct Ivars {
     playing: RefCell<Option<(&'static str, Retained<NSSound>)>>,
     updates: Updates,
     reader: Reader,
+    exports: Export,
     imports: Import,
     shares: Shares,
     readings: RefCell<Vec<Reading>>,
@@ -509,7 +511,12 @@ define_class!(
         fn leaving(&self, _: &NSNotification) {
             let v = self.ivars();
             v.collecting.take();
-            let clear = v.settings.borrow().clear_on_quit && !v.quits_to_restart.get() && !v.uninstalling.get();
+            // The file may be what was to keep these clips: without all of it, they stay.
+            let exported = self.exports().finish();
+            let clear = exported
+                && v.settings.borrow().clear_on_quit
+                && !v.quits_to_restart.get()
+                && !v.uninstalling.get();
             if clear {
                 let _ = self.begin_clearing(false);
             } else {
@@ -551,6 +558,9 @@ define_class!(
                 self.delete_damaged();
             }
         }
+
+        #[unsafe(method(sayExport:))]
+        fn say_export(&self, _: Option<&AnyObject>) { self.exports().say() }
 
         #[unsafe(method(sayImport:))]
         fn say_import(&self, _: Option<&AnyObject>) { self.ivars().imports.say(self) }
@@ -784,6 +794,7 @@ impl App {
         live: bool,
     ) -> Result<&'static App, String> {
         make_folder(&dir)?;
+        check("cannot remove the export snapshot", history_file::clean(&dir));
         let now = system::now();
         let (store, damaged) =
             Store::open_or_recover(&dir.join(HISTORY), now, || settings_file::kept(&dir)).map_err(|e| e.to_string())?;
@@ -826,6 +837,7 @@ impl App {
             playing: RefCell::default(),
             updates: Updates::new(),
             reader,
+            exports: Export::default(),
             imports: Import::default(),
             shares: Shares::new(),
             readings: RefCell::default(),
@@ -1788,6 +1800,7 @@ impl App {
         if v.notified.get() == Some(id) {
             self.end_notification();
         }
+        self.imports().deleting(&[id]);
         v.to_erase.borrow_mut().insert(id);
         if self.is_pasting() {
             self.reap_after_paste();
@@ -2348,6 +2361,7 @@ impl App {
     /// Takes clips out of the list. They are erased once the panel has closed, and until
     /// then they can come back.
     pub fn delete(&self, ids: &[i64]) {
+        self.imports().deleting(ids);
         self.forget_notification(ids);
         if self.with_panel(|_| ()).is_none() {
             // Nowhere to undo it from.
@@ -2433,6 +2447,7 @@ impl App {
         self.collection_changed();
         // Also if the disk does not let us erase the rest.
         check("cannot forget the hidden clips", v.store.borrow().let_go(&ids));
+        self.imports().erasing(&ids);
         let gone = check("cannot delete a clip", v.store.borrow().erase_some(&ids))?;
         v.to_erase.borrow_mut().retain(|id| !ids[..gone].contains(id));
         // The settings say how much is in use, and may be open.
@@ -2514,9 +2529,13 @@ impl App {
             });
         };
         match last {
-            Undo::Deleted(ids) => bring_back(&ids, tr().did_restore),
+            Undo::Deleted(ids) => {
+                self.imports().restored(&ids);
+                bring_back(&ids, tr().did_restore);
+            }
             Undo::Pinned(ids) => bring_back(&ids, tr().did_unpin),
             Undo::Ignored { id, name, gone } => {
+                self.imports().restored(&gone);
                 let mut s = self.settings();
                 s.ignored_apps.retain(|a| *a != id);
                 self.apply(s);
@@ -2532,6 +2551,7 @@ impl App {
 
     /// Copied again or changed, a clip is not to be erased any more.
     pub fn not_deleted(&self, id: i64) {
+        self.imports().restored(&[id]);
         self.ivars().to_erase.borrow_mut().remove(&id);
         let mut undo = self.ivars().undo.borrow_mut();
         undo.retain_mut(|u| {
@@ -2591,6 +2611,7 @@ impl App {
         self.end_notification();
         self.stop_reading(|r| !r.asks);
         self.ivars().imports.stop();
+        let snapshot = if self.exports().is_running() { Ok(()) } else { history_file::clean(self.dir()) };
         let no_wait = || check("cannot limit the wait for the history", self.store().wait_for_writer(false));
         let started = if manual {
             self.store().start_clearing()
@@ -2609,10 +2630,12 @@ impl App {
             check("cannot stop clearing the history", self.store().stop_clearing());
         }
         self.remove_dragged(|_| true);
-        started.and(first.map(drop)).map_err(|why| {
-            eprintln!("copylatch: cannot clear the history: {why}");
-            why.to_string()
-        })
+        started.and(first.map(drop)).map_err(|e| e.to_string()).and(snapshot.map_err(|e| e.to_string())).map_err(
+            |why| {
+                eprintln!("copylatch: cannot clear the history: {why}");
+                why
+            },
+        )
     }
 
     /// Pins the clips, or unpins them if they all are.
@@ -2723,6 +2746,7 @@ impl App {
         let deleted = self.deleted();
         gone.retain(|i| !deleted.contains(i));
         self.ignore_app(id);
+        self.imports().deleting(&gone);
         self.forget_notification(&gone);
         let changed = !gone.is_empty();
         let action = Undo::Ignored { id: id.into(), name: name.into(), gone };
@@ -2754,7 +2778,11 @@ impl App {
         let store = self.ivars().store.borrow();
         let clip = check("cannot read a clip", store.clip(id)).flatten().filter(|c| c.hidden.is_none())?;
         let link = || check("cannot read a clip", store.text(id, 4096)).flatten().map(|t| t.trim().to_string());
-        if clip.kind == Kind::Link { link() } else { clip.source_url }
+        if clip.kind == Kind::Link {
+            link().filter(|s| text::is_link(s))
+        } else {
+            clip.source_url.filter(|s| copylatch_core::classify::is_web(s))
+        }
     }
 
     pub fn save_image(&self, id: i64) {
@@ -3384,6 +3412,8 @@ impl App {
     /// for good. From here on nothing is written to the disk.
     pub fn erase_data(&self, keep: Keep) -> Result<(), String> {
         self.ivars().collecting.take();
+        self.exports().finish();
+        let snapshot = history_file::clean(self.dir());
         // Closing is when the panel saves where it was just moved.
         self.close_panel();
         self.ivars().imports.stop();
@@ -3395,7 +3425,8 @@ impl App {
             return Err("cannot open the temporary history".into());
         }
         let nowhere = Store::in_memory().map_err(|e| e.to_string())?;
-        self.ivars().store.replace(nowhere).remove(&self.ivars().dir, keep)
+        self.ivars().store.replace(nowhere).remove(&self.ivars().dir, keep)?;
+        snapshot.map_err(|e| e.to_string())
     }
 
     /// The folder of the history and the settings.
@@ -3403,7 +3434,17 @@ impl App {
         &self.ivars().dir
     }
 
-    // MARK: The history of Maccy
+    // MARK: History transfers
+
+    pub fn exports(&self) -> &Export {
+        &self.ivars().exports
+    }
+
+    pub fn refresh_transfers(&self) {
+        if let Some(p) = self.ivars().prefs.borrow().as_ref() {
+            p.refresh();
+        }
+    }
 
     pub fn imports(&self) -> &Import {
         &self.ivars().imports
@@ -3417,20 +3458,24 @@ impl App {
         self.ivars().store.borrow_mut()
     }
 
-    /// It has begun, has gone on or is `over`. Whoever is choosing a clip meanwhile finds the
-    /// others where they were.
-    pub fn import_changed(&self, over: bool) {
+    /// Whoever is choosing a clip meanwhile finds the others where they were.
+    pub fn import_step(&self) {
         self.with_panel(|p| {
-            if over || p.is_empty() {
+            if p.is_empty() {
                 p.reload()
             }
         });
-        if let Some(p) = self.ivars().prefs.borrow().as_ref() {
-            p.refresh();
-        }
+    }
+
+    /// Refresh the storage total at the start and end, not after every hundred clips.
+    pub fn import_changed(&self, over: bool) {
         if over {
+            self.with_panel(Panel::reload);
             self.ivars().reader.look_again();
+        } else {
+            self.import_step();
         }
+        self.refresh_transfers();
     }
 
     // MARK: Menu bar

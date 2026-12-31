@@ -383,6 +383,7 @@ pub struct Ivars {
     sample: Retained<NSVisualEffectView>,
     sample_height: Retained<NSLayoutConstraint>,
     apps: RefCell<Vec<String>>,
+    transfer: OnceCell<[Retained<NSButton>; 2]>,
     /// Only for those who have Maccy.
     maccy: OnceCell<Retained<NSButton>>,
     /// Enabled only when an app is chosen.
@@ -480,6 +481,12 @@ define_class!(
         #[unsafe(method(importSettings:))]
         fn import_settings(&self, _: Option<&AnyObject>) { settings_file::import() }
 
+        #[unsafe(method(exportHistory:))]
+        fn export_history(&self, _: Option<&AnyObject>) { crate::history_file::export() }
+
+        #[unsafe(method(importHistory:))]
+        fn import_history(&self, _: Option<&AnyObject>) { crate::history_file::import() }
+
         #[unsafe(method(importFromMaccy:))]
         fn import_from_maccy(&self, _: Option<&AnyObject>) { app().imports().start(false) }
 
@@ -551,6 +558,7 @@ impl Prefs {
             notify: OnceCell::new(),
             not_notified: OnceCell::new(),
             apps: RefCell::default(),
+            transfer: OnceCell::new(),
             maccy: OnceCell::new(),
             remove: OnceCell::new(),
             _tabs: OnceCell::new(),
@@ -632,10 +640,22 @@ impl Prefs {
             notify.setState(if s.notify && !refused { NSControlStateValueOn } else { NSControlStateValueOff });
             note.setHidden(!(s.notify && refused));
         }
+        if let Some([save, load]) = v.transfer.get() {
+            let saving = app().exports().is_running();
+            let busy = app().imports().is_running();
+            save.setEnabled(!saving && !busy);
+            save.setTitle(&NSString::from_str(if saving { tr().exporting } else { tr().export }));
+            load.setEnabled(!busy);
+            load.setTitle(&NSString::from_str(if app().imports().is_file() { tr().importing } else { tr().import }));
+        }
         if let Some(b) = v.maccy.get() {
             let busy = app().imports().is_running();
             b.setEnabled(!busy);
-            b.setTitle(&NSString::from_str(if busy { tr().importing } else { tr().import }));
+            b.setTitle(&NSString::from_str(if busy && !app().imports().is_file() {
+                tr().importing
+            } else {
+                tr().import
+            }));
         }
         self.show_sample();
         self.show_refusal();
@@ -915,7 +935,15 @@ impl Prefs {
         let (pictures, others) = (days(Field::ImageDays, s.image_days), days(Field::FileDays, s.file_days));
         let import = self.button(tr().import, sel!(importFromMaccy:));
         import.setAccessibilityLabel(Some(&NSString::from_str(tr().import_from_maccy)));
-        let maccy: [Row; 1] = [("Maccy", &import)];
+        let file = NSStackView::new(self.mtm());
+        let save = self.button(tr().export, sel!(exportHistory:));
+        let load = self.button(tr().import, sel!(importHistory:));
+        for b in [&save, &load] {
+            b.setAccessibilityLabel(Some(&NSString::from_str(&named(tr().history_file, &b.title().to_string()))));
+            file.addArrangedSubview(b);
+        }
+        let _ = self.ivars().transfer.set([save, load]);
+        let last: [Row; 2] = [(tr().history_file, &file), ("Maccy", &import)];
         let groups: [&[Row]; 4] = [
             &[(tr().also_save, &images), ("", &files), (tr().text_in_images, &read)],
             &[
@@ -926,9 +954,9 @@ impl Prefs {
                 ("", &note),
             ],
             &[(tr().in_use, &self.ivars().usage), ("", &clear), ("", &on_quit)],
-            &maccy,
+            &last[..if maccy::is_there() { 2 } else { 1 }],
         ];
-        let page = self.page(&groups[..if maccy::is_there() { 4 } else { 3 }]);
+        let page = self.page(&groups);
         let _ = self.ivars().maccy.set(import.clone());
         same_width(&[&text, &pictures, &others, &space]);
         page

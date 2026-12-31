@@ -724,6 +724,8 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
             seen == if written { 4 } else { 3 } && there(title) == written
         });
     }
+    // Do not carry the retry delay from the last simulated failure into clearing.
+    app().set_erase_due();
 
     // A later step of an import can pin a clip while erasure waits for the disk.
     start();

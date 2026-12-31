@@ -94,11 +94,16 @@ impl Store {
     ) -> Result<Inserted> {
         let usual = c.fingerprint(kind);
         let in_text = c.text().is_some_and(|t| secrets::find(&t).is_some());
-        let reps = to_hold(c);
+        let held = Capture { reps: to_hold(c), ..Default::default() };
         let ordinary = format!("SELECT id FROM clips WHERE fingerprint = ?1 AND {}", self.there("clips"));
         let ordinary: Option<i64> = self.db.query_row(&ordinary, [&usual[..]], |r| r.get(0)).optional()?;
+        // One from a history file has its items numbered again.
+        let is_same = |id| -> Result<bool> {
+            let known = Capture { reps: self.representations(id)?, ..Default::default() }.whole_fingerprint();
+            Ok([c, &held].iter().any(|c| c.whole_fingerprint() == known))
+        };
         if let Some(id) = ordinary
-            && (in_text || [&c.reps, &reps].contains(&&self.representations(id)?))
+            && (in_text || is_same(id)?)
         {
             return self.insert_late(c, kind, None, now, newer);
         }
@@ -145,7 +150,7 @@ impl Store {
                 c.source_url
             ],
         )?;
-        fill_in(&tx, "held_reps", id, reps.iter())?;
+        fill_in(&tx, "held_reps", id, held.reps.iter())?;
         tx.commit()?;
         Ok(Inserted { id, new: true })
     }
@@ -270,13 +275,15 @@ impl Store {
     }
 }
 
-/// What stays in memory of a copy: with large formats only the plain texts, and what an item
-/// has when it has no plain text.
+/// What stays in memory of a copy: with large formats only the plain texts and the addresses,
+/// and what an item has when it has no plain text. The key may be in an address: without it,
+/// this would look like an ordinary text, and the whole copy would be written as one.
 fn to_hold(c: &Capture) -> Vec<Representation> {
     let plain = |r: &Representation| r.uti == uti::TEXT;
     let formats: usize = c.reps.iter().filter(|r| !plain(r)).map(|r| r.data.len()).sum();
     let is_plain = |item| c.reps.iter().any(|r| r.item == item && plain(r));
-    c.reps.iter().filter(|r| formats <= FORMATS || plain(r) || !is_plain(r.item)).cloned().collect()
+    let stays = |r: &&Representation| formats <= FORMATS || plain(r) || r.uti == uti::URL || !is_plain(r.item);
+    c.reps.iter().filter(stays).cloned().collect()
 }
 
 /// An ordinary clip has just taken this fingerprint: the hidden one is not needed.

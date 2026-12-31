@@ -10,8 +10,9 @@ Bug reports, ideas and pull requests are welcome, in English or Italian. For any
 | `crates/core/src/secrets.rs`, `hidden.rs` | Recognizes keys and card numbers, and holds them only in memory |
 | `crates/core/src/finding.rs` | Reads the list, and finds the clips that have the words of a search |
 | `crates/core/src/rescue.rs`, `erasing.rs` | Takes clips out of a damaged history, and off the disk |
-| `crates/core/src/maccy.rs`, `crates/app/src/maccy.rs` | Imports the history of Maccy: the first reads and stores it, the second does it a step at a time and says how it went |
+| `crates/core/src/maccy.rs`, `crates/app/src/maccy.rs` | Reads Maccy’s history and stores clips from either import one step at a time |
 | `crates/app/src/app.rs` | Connects pasteboard, menu bar icon, panel and settings |
+| `crates/core/src/history_file.rs`, `crates/app/src/history_file.rs` | Read and write portable histories, take a snapshot and publish a complete file |
 | `crates/app/src/alone.rs` | Lets only one copy of the app use a history |
 | `crates/app/src/pasteboard.rs` | Says what is on the pasteboard, and writes it |
 | `crates/app/src/incoming.rs` | Reads what was copied, on a thread of its own |
@@ -68,7 +69,8 @@ Each test has a folder of its own in the temporary one, `copylatch-self-test-` w
 - `--only editing,naming`, before the folder, runs those steps alone. `--steps` prints their names, one per line, and runs nothing. A script that shares them out should start from there: with a list of its own, it would leave out the next one that is added. Several of these can run at the same time. `--from commands` and `--until commands` run the steps from that one on, and those before it: CI does each half on its own Mac.
 - `--only collecting` checks the two commands on the private pasteboard. Shortcut tests simulate registration and call the handler with private Carbon events. They must never ask macOS to reserve a key.
 - `--memory --large` only measures large copies from another app.
-- `--memory --import` only measures an import from Maccy.
+- `--only importing,history_file,settings_pages,clearing,recovering` checks both imports, export, settings and the history after a clear or damage.
+- `--memory --import` measures the import from Maccy, then export and import of a history file, including two 95 MB clips.
 - `--memory --sharp` only measures searches and previews of long texts on a sharp screen, at three widths, and looks for drawings large enough to bring in the GPU. The main screen has to be sharp, on and not locked. CI makes one up with `scripts/retina-screen.m`.
 - `-AppleShowScrollBars Always`, before `--self-test`, shows scroll bars all the time and takes room for them, as macOS does with a mouse and as it is on CI.
 - `--keys` and `--share-menu` always need the screen and the keyboard, the first for a few seconds and the second for less than a minute. CI does not run them.

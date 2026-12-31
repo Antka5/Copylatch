@@ -249,10 +249,21 @@ fn an_open_history_knows_where_it_is_after_its_link_has_moved() {
     std::fs::create_dir(dir.0.join("far")).unwrap();
     let link = dir.0.join("history.sqlite");
     std::os::unix::fs::symlink(real.join("far/first.sqlite"), &link).unwrap();
-    let s = Store::open(&link).unwrap();
+    let mut s = Store::open(&link).unwrap();
+    add(&mut s, uti::TEXT, b"still in the log", "Notes", 1);
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink(real.join("far/second.sqlite"), &link).unwrap();
     assert_eq!(s.file(), Some(real.join("far/first.sqlite")));
+    let wal = real.join("far/first.sqlite-wal");
+    assert_eq!(s.export_files().unwrap(), [real.join("far/first.sqlite"), wal.clone()]);
+    assert!(wal.metadata().unwrap().len() > 0);
+    let original = real.join("saved");
+    std::fs::rename(&wal, &original).unwrap();
+    assert!(s.export_files().is_err());
+    std::fs::write(&wal, b"other log").unwrap();
+    assert!(s.export_files().is_err());
+    std::fs::rename(&original, &wal).unwrap();
+    assert!(s.export_files().is_ok());
     assert_eq!(Store::in_memory().unwrap().file(), None);
 }
 

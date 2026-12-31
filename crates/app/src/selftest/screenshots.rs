@@ -516,9 +516,14 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         };
         let imported =
             |end| maccy::alert(mtm, &maccy::Outcome { new: 993, left: Left { private: 12, unwanted: 30 }, end });
+        use crate::history_file;
+        use copylatch_core::history_file::{Exported, Flaw};
+        let file =
+            |end| history_file::alert(mtm, &maccy::Outcome { new: 993, left: Left { private: 12, unwanted: 30 }, end });
         let question = Question::new(mtm);
         let alerts = [
             (question.alert.clone(), "uninstall"),
+            (history_file::question(mtm), "export-question"),
             (crate::app::clear_question(mtm), "clear"),
             (crate::app::last_question(mtm, 60, 123), "last"),
             (crate::prefs::past_question(mtm, 123, "Safari, Microsoft Remote Desktop, Notes"), "past"),
@@ -537,6 +542,13 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             (crate::app::settings_alert(mtm), "settings-not-saved"),
             (crate::app::last_question(mtm, 60, 0), "nothing-lately"),
             (crate::app::not_cleared(mtm, "disk I/O error"), "not-cleared"),
+            (history_file::export_alert(mtm, &Ok(Exported { clips: 993, missing: 3 })), "file-saved"),
+            (history_file::export_alert(mtm, &Err(None)), "file-failed"),
+            (file(End::Whole), "file-import"),
+            (file(End::Damaged), "file-damaged"),
+            (file(End::File(Flaw::Newer)), "file-newer"),
+            (file(End::File(Flaw::Other)), "file-other"),
+            (file(End::File(Flaw::Unreadable)), "file-unreadable"),
             (imported(End::Whole), "maccy"),
             (imported(End::NoRoom), "maccy-no-room"),
             (imported(End::Stopped), "maccy-stopped"),

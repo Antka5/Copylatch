@@ -623,7 +623,7 @@ pub(super) fn settings_pages(mtm: MainThreadMarker, board: &NSPasteboard) {
     let groups: [(&str, &[f64]); 5] = [
         (tr().general, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
         (tr().appearance, &[0.0, 0.0, 12.0, 0.0]),
-        (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0]),
+        (tr().history, &[0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0, 12.0, 0.0, 0.0, 12.0]),
         (tr().privacy, &[0.0, 0.0, 0.0, 12.0]),
         (tr().about, &[]),
     ];

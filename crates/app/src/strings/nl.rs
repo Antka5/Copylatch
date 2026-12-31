@@ -6,7 +6,12 @@ pub const STRINGS: Strings = Strings {
     colon: ":",
 
     search: "Zoek, of probeer app:safari",
-    search_by_day: "Zoek op dag",
+    filter_and_sort: "Filter en sorteer",
+    type_title: "Soort",
+    emails: "E-mailadressen",
+    colors: "Kleuren",
+    phones: "Telefoonnummers",
+    types: ["soort:e-mail", "soort:kleur", "soort:telefoon"],
     dates: ["datum:vandaag", "datum:gisteren", "datum:week", "datum:maand"],
     all: "Alles",
     text: "Tekst",

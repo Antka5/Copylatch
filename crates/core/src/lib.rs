@@ -12,6 +12,7 @@ mod rescue;
 pub mod secrets;
 pub mod settings;
 pub mod several;
+mod shape;
 pub mod store;
 pub mod text;
 pub mod version;
@@ -23,6 +24,7 @@ pub use query::Query;
 pub use secrets::{Secret, Sort};
 pub use settings::{Arrangement, Hotkey, Look, PanelPosition, Settings, Theme, Tint};
 pub use several::{Sum, Together};
+pub use shape::Shape;
 pub use store::{Clip, Inserted, Keep, Recovered, Retention, Row, Store};
 pub use version::Version;
 

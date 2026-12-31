@@ -20,8 +20,14 @@ pub const STRINGS: Strings = Strings {
 
     // The panel. The five filters share one line. `app:` works in every language.
     search: "Search, or try app:safari",
-    // The name of the calendar at the end of the search, which opens a menu.
-    search_by_day: "Search by day",
+    // The name of the filter button at the end of the search, which opens a menu.
+    filter_and_sort: "Filter and Sort",
+    type_title: "Type",
+    emails: "Email Addresses",
+    colors: "Colors",
+    phones: "Phone Numbers",
+    // The three choices under Type write these filters in the search.
+    types: ["type:email", "type:color", "type:phone"],
     // What that menu types for today, yesterday, the last 7 and the last 30 days.
     // `query.rs` knows these words. "Another day" types today's date, to be changed.
     dates: ["date:today", "date:yesterday", "date:week", "date:month"],

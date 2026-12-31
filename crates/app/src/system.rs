@@ -191,25 +191,43 @@ pub fn trim_memory() {
     unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
 }
 
-/// The same for large blocks of about this size that have just been freed. malloc keeps
-/// them for the next ones, and until then they would count as memory of the app.
+/// Frees a large block, and those of about its size that others have just freed. malloc keeps
+/// them for the next ones, and until then they would count as memory of the app, so macOS is
+/// told that their pages are not needed.
+pub fn free_large(mut data: Vec<u8>) {
+    // SAFETY: the whole block is ours, and nobody reads it again.
+    unsafe { not_needed(data.as_mut_ptr().cast(), data.capacity()) };
+    // Ours goes last, or malloc would give it again in place of another. The others are as long
+    // as what it holds, which can be less than the room it has.
+    give_back(data.len());
+}
+
+/// Only those that others have just freed.
 pub fn give_back(size: usize) {
-    /// What was read, and the two copies that SQLite makes of it to write it.
+    /// The two copies that SQLite makes to write one, and what macOS may have needed to read it.
     const BLOCKS: usize = 3;
-    // SAFETY: blocks of ours that nobody has written to. Only whole pages inside them lose
-    // what they hold, and then they go back to malloc. All together, or it would give the
-    // same one every time.
+    // SAFETY: blocks of ours that nobody has written to, and then they go back to malloc. All
+    // together, or it would give the same one every time.
+    unsafe {
+        let blocks = [(); BLOCKS].map(|()| libc::malloc(size));
+        blocks.into_iter().filter(|b| !b.is_null()).for_each(|b| not_needed(b, size));
+        blocks.into_iter().for_each(|b| libc::free(b));
+    }
+}
+
+/// Only whole pages inside it lose what they hold.
+///
+/// # Safety
+/// The block must be ours, as long as this at least, and nobody may read it again.
+unsafe fn not_needed(block: *mut libc::c_void, size: usize) {
+    // SAFETY: as above.
     unsafe {
         let page = libc::sysconf(libc::_SC_PAGESIZE) as usize;
-        let blocks = [(); BLOCKS].map(|()| libc::malloc(size));
-        for block in blocks.into_iter().filter(|b| !b.is_null()) {
-            let at = block as usize;
-            let (from, to) = (at.next_multiple_of(page), (at + size) / page * page);
-            if from < to {
-                libc::madvise(block.byte_add(from - at), to - from, libc::MADV_FREE_REUSABLE);
-            }
+        let at = block as usize;
+        let (from, to) = (at.next_multiple_of(page), (at + size) / page * page);
+        if from < to {
+            libc::madvise(block.byte_add(from - at), to - from, libc::MADV_FREE_REUSABLE);
         }
-        blocks.into_iter().for_each(|b| libc::free(b));
     }
 }
 

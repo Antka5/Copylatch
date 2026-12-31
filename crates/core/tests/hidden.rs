@@ -343,6 +343,48 @@ fn a_key_in_an_address_is_not_written_for_a_known_text_with_large_formats() {
 }
 
 #[test]
+fn a_kept_key_is_known_whatever_the_number_of_its_item() {
+    let secret = secrets::find(&key(1)).unwrap();
+    // The app that was copied from may put something before it that is not saved. What comes
+    // from a history file is numbered from 0.
+    let copy = |item, address: usize, large: bool| {
+        let rep = |uti: &str, data: String| Representation { item, uti: uti.into(), data: data.into() };
+        let address = format!("https://example.com/?token={}", key(address));
+        let mut reps = vec![rep(uti::TEXT, "ciao".into()), rep(uti::URL, address)];
+        if large {
+            reps.push(rep(uti::HTML, format!("<b>ciao</b>{}", " ".repeat(64_001))));
+        }
+        Capture { reps, ..Capture::default() }.normalize().unwrap()
+    };
+    for large in [false, true] {
+        let mut s = Store::in_memory().unwrap();
+        let (c, kind) = copy(0, 1, large);
+        let kept = s.insert(&c, kind, None, 1).unwrap().id;
+        s.set_pinned(kept, true).unwrap();
+        let mut hide = |address| {
+            let (c, kind) = copy(1, address, large);
+            s.insert_hidden(&c, kind, &secret, 2, CLOCK, &[]).unwrap()
+        };
+        let (same, other) = (hide(1), hide(2));
+        assert_eq!((same.id, same.new), (kept, false), "large: {large}");
+        assert!(other.new && s.is_hidden(other.id).unwrap());
+        let clip = s.clip(kept).unwrap().unwrap();
+        assert!(clip.pinned && clip.copies == 2 && !s.is_hidden(kept).unwrap());
+    }
+    // With large formats a clip that was kept has only its text.
+    let mut s = Store::in_memory().unwrap();
+    let (c, kind) = copy(1, 1, true);
+    let id = s.insert_hidden(&c, kind, &secret, 1, CLOCK, &[]).unwrap().id;
+    s.keep_hidden(&[id]).unwrap();
+    let (c, kind) = Capture { reps: s.representations(id).unwrap(), ..Capture::default() }.normalize().unwrap();
+    let from_file = Capture { reps: c.reps.into_iter().map(|r| Representation { item: 0, ..r }).collect(), ..c };
+    let mut s = Store::in_memory().unwrap();
+    let kept = s.insert(&from_file, kind, None, 1).unwrap().id;
+    let (c, kind) = copy(1, 1, true);
+    assert_eq!(s.insert_hidden(&c, kind, &secret, 2, CLOCK, &[]).unwrap().id, kept);
+}
+
+#[test]
 fn a_kept_clip_is_whole_also_with_large_formats() {
     let dir = TempDir::new("large");
     let mut s = Store::open(&dir.history()).unwrap();

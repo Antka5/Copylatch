@@ -338,3 +338,13 @@ fn a_kept_clip_is_whole_also_with_large_formats() {
     let (s, _) = Store::recover(&dir.history(), 1000, None).unwrap();
     assert_eq!(s.representations(id).unwrap(), kept);
 }
+
+#[test]
+fn a_hidden_clip_kept_during_the_question_stays() {
+    let mut s = Store::in_memory().unwrap();
+    let [kept, other] = [1, 2].map(|n| hide(&mut s, &key(n), n as i64));
+    let chosen = s.lately(1, 3).unwrap();
+    assert_eq!(chosen.len(), 2);
+    s.keep_hidden(&[kept]).unwrap();
+    assert_eq!(s.unchanged(&chosen).unwrap(), [other]);
+}

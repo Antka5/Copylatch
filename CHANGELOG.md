@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.10.1
+
+- Copies from private windows stay out, when the browser and macOS say so.
+- Opening Copylatch again shows the panel, for when you cannot find its icon.
+
+### Details
+
+- Firefox marks what you copy in a private window, Safari and Chrome only sometimes. A page's own Copy button in Safari can still put a text in the history.
+- If a changed text is waiting for your answer, opening Copylatch again shows that window.
+- The open preview is no longer drawn again when you copy something else.
+
+## 0.10.0
+
+- Collect what you copy, then paste it in order: each ⌘V gives the next one.
+- Choose to paste texts without formatting every time. Hold ⇧ to keep it.
+- Clear the history when you quit, if you like. Pinned clips stay.
+
+### Details
+
+- **Collect to Paste in Order** is in the menu of the icon and of the gear, and can have a shortcut in the settings. While you collect, ⌘V still pastes the last copy.
+- A shape copied from Figma keeps the object, also when formatting is removed.
+- A clip that has only HTML gives a clean text, with its lines, when pasted without formatting.
+- When clearing the history fails, clips that were cleared before no longer come back.
+- There is a form to correct a translation or suggest a language.
+
 ## 0.9.1
 
 - Long previews and searches in a wide panel usually take less memory on sharp screens.

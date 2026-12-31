@@ -14,19 +14,23 @@
 - **Quick filters.** Text, images, links and files, or type `app:safari` and `type:image` in the search.
 - **Search by day.** The calendar at the end of the search has a menu with today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
 - **Your own texts.** ⌘N writes a new one, such as a reply you send often. Give it a name if you like: it stays with the pinned clips, ready to paste.
+- **Back to its place.** Found something? ⌘L empties the search and shows that clip in the whole list, between those before and after it. The list goes by last use, so a clip you have pasted again is next to what you used then. Pinned clips are shown among the pinned ones.
 - **Names.** Call a clip "IBAN" or "Office address" with ⌘R, and the list shows that in place of its first words. The search finds both, and what you paste stays the same.
 - **Where it came from.** App, date, number of copies and, when the browser provides it, the website.
-- **Colors.** A copied color code, such as `#FF8800`, shows its color in the list, and larger in the preview.
+- **Colors.** Copy a code such as `#FF8800`, `rgb(255, 136, 0)` or `hsl(32, 100%, 50%)` to see the color in the list and larger in the preview. Right-click it and choose **Copy Color As** to switch formats. The opacity stays the same and only the original stays in the history.
 
 ## Using
 
 - **Several clips at once.** Choose them with ⌘-click, ⇧-click or ⇧↑ ⇧↓, then click one of them to paste them together, in the order you chose them. Texts and links go one under the other, images and files as files copied together in Finder. The two sorts do not mix.
+- **Join text with a separator.** Select several texts or links and open their menu to join them with a space, comma, tab or empty line. **Save as One Pinned Clip** joins them with newlines and keeps the result for later.
 - **Or one by one.** Choose them and press ⌥↩: each ⌘V pastes the next one, so you can fill in a form without going back to the panel. Here texts, images and files do mix. A number next to the menu bar icon says how many are left.
 - **Collect, then paste in order.** Choose **Collect to Paste in Order** from the menu, copy what you need in any app, then choose **Paste in Order**. Each ⌘V pastes the next one. While you collect, a number with a plus counts the copies and ⌘V still pastes the last one. You can give it a shortcut in Settings.
+- **Use a clip once.** Right-click an unpinned clip and choose **Paste and Delete** or **Copy and Delete**. It leaves the history without Undo and stays available to paste until the next copy. If you copy something else before pasting it, the clip is gone. For files, only the history entry is deleted.
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
 - **Images** grow when you point at them, and can be dragged into other apps or saved as files.
 - **Share** a clip with AirDrop, Messages, Mail and the other apps in the share menu of macOS: right-click it and choose **Share…**
 - **No permissions.** Choosing a clip copies it, with or without formatting, and you paste it. It can also paste by itself, if you turn that on.
+- **No icon in sight?** Open Copylatch again from Finder or Spotlight, and the panel opens.
 
 <img src="images/demo.gif" width="800" alt="Typing “platform” in Copylatch finds a picture of a train ticket, which is pasted into a note. Then three clips are chosen together and pasted one by one into a form">
 
@@ -41,7 +45,12 @@
 - **Clear when quitting.** Turn it on in **Settings → History**, and only pinned clips stay when you quit, log out or shut down. A crash or an update of Copylatch clears nothing. If the disk cannot be written at that moment, it tries again the next time you quit. Off at first.
 - **Deleted by mistake?** ⌫ deletes the selected clips without asking, and ⌘Z brings them back, one deletion after the other, until the panel closes. It also takes back a pin that put a clip out of sight.
 - **Pause.** For the next copy only, for 15 minutes, for an hour, until tomorrow morning or until you resume. Unless you chose the last one, it starts saving again by itself.
-- **Leave an app out.** Right-click a clip and choose **Never Save from** and the name of its app. The settings have the list.
+
+## Privacy
+
+- **Private windows.** Copylatch skips copies that Firefox marks as private. In Safari and Chrome it skips copies from private windows when macOS reports them. A page’s Copy button in Safari can still put text in the history.
+- **Leave an app out.** Right-click a clip and choose **Never Save from** and the name of its app. The settings have the list. You can also delete its unpinned clips. The app of the last copy counts. ⌘Z undoes both actions while the panel is open. If you add the app in Settings, hidden clips go immediately and Copylatch asks whether to delete the other unpinned clips.
+- **Delete the Last** in the menu bar lets you remove unpinned clips copied or used in the last 5, 15 or 60 minutes. Check the count before confirming. You can’t undo this. Clips still arriving when the question appears stay out of the count and may appear later. The clipboard itself isn’t cleared.
 
 ## Making it yours
 
@@ -50,7 +59,7 @@
 - **Your look.** Light, dark or like the Mac, with the color, the lines per clip and the text size you prefer. The settings show a sample while you choose.
 - **A panel that fits.** Drag it by any empty spot to move it, or by an edge to resize it, and it opens that way from then on. A button takes it back to its usual place and size.
 - **Quiet.** The menu bar icon blinks when something is saved, or when you choose a clip. If something cannot be saved it turns into a warning, and its menu says what. Sound and notifications are there, off by default. If you like sounds, choose one from a menu of nine, all short. Pasting several clips one by one, another sound tells you that you have reached the last.
-- **Ten languages:** English, Italian, German, Spanish, French, Brazilian Portuguese, Dutch, Polish, Japanese and simplified Chinese. Copylatch follows your Mac, or you choose one in the settings.
+- **Ten languages:** English, Italian, German, Spanish, French, Brazilian Portuguese, Dutch, Polish, Japanese and simplified Chinese. Copylatch follows your Mac, or you choose one in the settings. You can [help with a translation](https://github.com/Antka5/Copylatch/issues/new?template=language.yml), or propose another language.
 - **VoiceOver.** The arrows read each clip, a search says how many there are, and every row offers what can be done with it.
 - **Settings that move.** Export them to a file and import them again, on this Mac or another one.
 - **Updates.** Once a day it looks for a new version and offers it: install, skip or decide later. You can also check by hand, or turn the daily check off.
@@ -75,6 +84,7 @@
 | ⌘N | Write a new text. In its window, ⌘↩ or ⌘S saves and pins it |
 | ⌘P | Pin or unpin, also several clips |
 | ⌘R | Rename. Return keeps the name, Escape does not, and an empty one brings the title back |
+| ⌘L | With a search or a filter, show the selected clip in its place in the whole list |
 | ⌥⌘↑ ⌥⌘↓ | Move a pinned clip up or down |
 | ← | On a pinned clip, fold the pinned ones under their title. → or ↩ there shows them again |
 | ⌘S | Save the image |

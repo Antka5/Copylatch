@@ -28,11 +28,11 @@ use arrivals::arriving;
 use block2::RcBlock;
 use clips::{choosing, deleting, selecting, undoing};
 use copies::{behaviour, hiding, odd_copies, pausing, skipping, slow_apps};
-use editing::{dates, editing, in_the_search, leaving, naming, writing};
+use editing::{dates, editing, in_the_search, leaving, naming, showing, writing};
 use footer::answering;
 use helpers::{GIVER, Hand, by_hand, give};
 pub use helpers::{copy, drawing, press, spin, wait};
-use history::{being_alone, clearing, failing, importing, old_name, quitting, recovering};
+use history::{being_alone, clearing, deleting_lately, failing, importing, old_name, quitting, recovering};
 use look::{aligning, buttons, colors, contrasts, looks, marking, recoloring};
 use memory::{measure, measure_import, measure_large, measure_reading, measure_sharp, share_menu};
 use objc2::rc::Retained;
@@ -43,8 +43,8 @@ use objc2_app_kit::{
     NSWindow, NSWindowDidBecomeKeyNotification,
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
-use opening::opening;
-use pasting::{aiming, in_turn, sharing};
+use opening::{opening, reopening};
+use pasting::{aiming, in_turn, joined, sharing, using_up};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
@@ -99,6 +99,12 @@ pub static WORK: Mutex<Option<PathBuf>> = Mutex::new(None);
 type OnFlush = Box<dyn Fn(&Path) -> Option<i32>>;
 
 thread_local! {
+    pub static ARRIVAL_SELECTION_NOTICE: Cell<bool> = const { Cell::new(false) };
+    /// The last window presented with a request for the keyboard.
+    pub static KEYBOARD_REQUEST: Cell<isize> = const { Cell::new(0) };
+}
+
+thread_local! {
     /// What happens right before the installed app is replaced, once.
     static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     /// Told about all that an update writes to the disk for good. It may answer with an error.
@@ -137,6 +143,9 @@ thread_local! {
     static PATIENCE: Cell<f64> = const { Cell::new(3.0) };
     /// Seconds that a passing notice stays in the footer.
     static PASSING: Cell<f64> = const { Cell::new(4.0) };
+    /// A hidden test never opens a modal window.
+    static DELETION: Cell<bool> = const { Cell::new(false) };
+    static DETAIL: RefCell<String> = const { RefCell::new(String::new()) };
     /// The titles of the alerts there would have been.
     static ALERTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// As if the settings had the keyboard, which hidden windows never have.
@@ -180,6 +189,7 @@ mod arrivals;
 mod clips;
 mod collecting;
 mod copies;
+pub use copies::{NO_HISTORY_METHOD, after_items, replace_at_page};
 mod editing;
 mod footer;
 mod formats;
@@ -276,8 +286,11 @@ pub fn fails_to_look(what: &str, nth: isize) -> bool {
 /// The copy with this change count is not ready until the test says so.
 static HELD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+static ALSO_HELD: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+pub static ASKED: AtomicBool = AtomicBool::new(false);
+
 pub fn hold_back(count: isize) {
-    while HELD.load(Relaxed) == count {
+    while HELD.load(Relaxed) == count || ALSO_HELD.load(Relaxed) == count {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -371,6 +384,13 @@ pub fn patience() -> f64 {
 
 pub fn passing() -> f64 {
     PASSING.get()
+}
+
+pub fn answer_deletion(alert: &objc2_app_kit::NSAlert) -> bool {
+    alerted(&alert.messageText().to_string());
+    DETAIL.set(alert.informativeText().to_string());
+    meanwhile();
+    DELETION.take()
 }
 
 pub fn alerted(title: &str) {
@@ -550,9 +570,12 @@ pub fn run(mtm: MainThreadMarker) {
             ("editing", &|| editing(mtm, &board)),
             ("writing", &|| writing(mtm, &board, &dir)),
             ("dates", &|| dates(mtm, &dir)),
+            ("showing", &|| showing(mtm, &board, &dir)),
             ("in_the_search", &|| in_the_search(mtm, &board)),
             ("naming", &|| naming(mtm, &board)),
             ("choosing", &|| choosing(mtm, &board, &dir)),
+            ("joined", &|| joined(mtm, &board, &dir)),
+            ("deleting_lately", &|| deleting_lately(mtm, &board, &dir)),
             ("undoing", &|| undoing(mtm, &board, &dir)),
             ("failing", &|| failing(mtm, &board, &dir)),
             ("leaving", &|| leaving(mtm, &board)),
@@ -561,6 +584,8 @@ pub fn run(mtm: MainThreadMarker) {
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
             ("collecting", &|| collecting::collecting(mtm, &board)),
+            ("using_up", &|| using_up(mtm, &board, &dir)),
+            ("color_forms", &|| formats::color_forms(mtm, &board)),
             ("plain_first", &|| formats::plain_first(mtm, &board)),
             ("commands", &|| commands(mtm, &board)),
             ("answering", &|| answering(mtm, &board, &dir, shots.as_deref())),
@@ -574,6 +599,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("folding", &|| folding(mtm, &board, shots.as_deref())),
             ("typing", &|| by_hand(|| typing(mtm, &board, &dir))),
             ("opening", &|| opening(mtm, &board)),
+            ("reopening", &|| reopening(mtm)),
             ("gliding", &|| gliding(mtm, &board)),
             ("arriving", &|| arriving(mtm, &board, &dir)),
             ("moving", &|| moving(mtm, &dir)),

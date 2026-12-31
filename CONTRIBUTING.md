@@ -106,9 +106,30 @@ The numbers for GitHub come from GitHub: push the commit to a branch called `spe
 
 Every text of the interface is in `crates/app/src/strings/`, one file per language, and the code reads it with `tr()`. `en.rs` explains where each text appears. A text missing from a language does not compile: if you add one and do not speak them all, translate it as well as you can and say so in the pull request.
 
-Corrections from native speakers are very welcome. You can edit the file of your language directly on GitHub.
+Corrections from native speakers are very welcome. You can edit the file of your language directly on GitHub or [open a language issue](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
 
-To add a language, follow the steps at the top of `en.rs`, then run the self-test with `--languages`: it opens every window in every language, finds the texts that do not fit and saves the pictures.
+| Language | Review | Version reviewed |
+| --- | --- | --- |
+| English | Original text | — |
+| Italian | Written with the app | — |
+| German | Not checked yet | — |
+| Spanish | Not checked yet | — |
+| French | Not checked yet | — |
+| Japanese | Not checked yet | — |
+| Dutch | Not checked yet | — |
+| Polish | Not checked yet | — |
+| Portuguese (Brazil) | Not checked yet | — |
+| Simplified Chinese | Not checked yet | — |
+
+Record the version when a review is confirmed. Ask permission before naming a reviewer.
+
+To add a language, follow the steps at the top of `crates/app/src/strings/en.rs`. Add the localized search terms and days in `crates/core/src/query.rs` and register the bundle language in `Info.plist`. For a new script or region of an existing language, update `Language::from_tag` and test both direct matches and fallback to the next preferred language. Traditional Chinese needs coverage for `zh-TW`, `zh-HK` and `zh-Hant`.
+
+Run the self-test with `--languages` to check layout and produce screenshots. Before merging a new language, someone who speaks it must read all its screenshots and the texts outside them, including VoiceOver and the Services menu if present. Machine translation can be a draft. It still needs a human review.
+
+English strings marked `// Promise.` describe behavior people rely on. For each of these, have a second speaker explain the promise in English. The first reviewer can do this too with the English original out of sight. Whoever merges compares the two meanings. When a marked string changes, return the affected languages to “Not checked yet.” The tests compare numbers and shortcut symbols in the marked strings with no arguments.
+
+Start with a language someone volunteers to maintain. Otherwise, start with Traditional Chinese, written by a speaker from Taiwan or Hong Kong. Korean comes next, then Ukrainian or Russian. Turkish needs separate work on dotted and dotless I in search.
 
 ## VoiceOver
 

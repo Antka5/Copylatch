@@ -93,7 +93,8 @@ fn read_file(file: &Path, s: &Settings) -> (Vec<Found>, Left) {
 }
 
 fn import(s: &mut Store, all: &[Found], most: Option<u64>) -> (u64, u64) {
-    s.import(&all.iter().cloned().map(Ready::from).collect::<Vec<_>>(), most).unwrap()
+    let (new, over, _) = s.import(&all.iter().cloned().map(Ready::from).collect::<Vec<_>>(), most).unwrap();
+    (new, over)
 }
 
 /// Names, sizes and dates of what is in a folder.

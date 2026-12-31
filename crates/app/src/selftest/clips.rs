@@ -225,7 +225,9 @@ pub(super) fn choosing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     click("ricco", command);
     let menu = app().with_panel(|p| p.menu_of_chosen());
     let same = |a: Option<Vec<String>>, b: &[&str]| a.is_some_and(|a| a == b);
-    check!("the menu is for all of them", same(menu, &[tr().copy, tr().one_by_one, tr().pin, &(tr().delete_clips)(3)]));
+    check!("the menu is for all of them", {
+        same(menu, &[tr().copy, tr().copy_joined, tr().one_by_one, tr().save_joined, tr().pin, &(tr().delete_clips)(3)])
+    });
 
     let (changes, pastes) = (board.changeCount(), app().times_pasted());
     enter(none);
@@ -700,8 +702,9 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     app().use_clips(&[find_id("due")], false, true);
     app().erase_if_due(std::time::Instant::now());
     check!("it does not try while a paste is on its way", there("uno"));
+    let pressed = wait(mtm, &|| !app().is_pasting());
     app().erase_if_due(std::time::Instant::now() + std::time::Duration::from_secs(1));
-    check!("but right after", !there("uno"));
+    check!("but right after", pressed && !there("uno"));
     // Changed in its own window, which stays open when the panel closes.
     for written in [false, true] {
         start();
@@ -721,6 +724,24 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
             seen == if written { 4 } else { 3 } && there(title) == written
         });
     }
+
+    // A later step of an import can pin a clip while erasure waits for the disk.
+    start();
+    let saved = find_id("uno");
+    super::helpers::make_maccy(dir, &super::helpers::in_maccy(1, 5, "com.apple.mail", "u", "uno", uti::TEXT, "uno"));
+    super::STEPS.store(0, std::sync::atomic::Ordering::Relaxed);
+    app().imports().start(false);
+    fail();
+    check!("the deletion waits", app().deleted().contains(&saved));
+    super::STEPS.store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+    wait(mtm, &|| !app().imports().is_running());
+    app().erase_if_due(later());
+    check!(
+        "an imported pin saves the clip even on retry",
+        app().store().clip(saved).unwrap().is_some_and(|c| c.pinned) && !app().deleted().contains(&saved)
+    );
+    super::MACCY.set(None);
+    super::ALERTS.take();
 
     // 3. Everything is as it was.
     start();
@@ -964,6 +985,64 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     text("due");
     check!("which goes away with the last one", says() == opened && button().is_none());
 
+    // A command already offered still names Notes after another app copies the clip.
+    for spoken in [false, true] {
+        start();
+        let menu = app().with_panel(|p| p.clip_menu(1)).unwrap();
+        let title = (tr().never_and_delete)("Notes");
+        let action = app().with_panel(|p| p.spoken_actions(id("uno"))).unwrap();
+        let item = items(&menu).iter().position(|i| i.0 == title);
+        let voice = action.iter().find(|a| a.name().to_string() == title);
+        check!("the menu and VoiceOver can also remove the past", item.is_some() && voice.is_some());
+        let (Some(item), Some(voice)) = (item, voice) else { continue };
+        copy(mtm, board, "Mail", &[&[(uti::TEXT, b"uno")]]);
+        if spoken {
+            // SAFETY: the retained action owns the block.
+            unsafe { &*voice.handler() }.call(());
+            spin(mtm, 0.1);
+        } else {
+            menu.performActionForItemAtIndex(item as isize);
+        }
+        check!(
+            "the command belongs to Notes, even after the clip moved to Mail",
+            app().ignores("com.apple.Notes") && !app().ignores("com.apple.mail") && shown() == ["uno"]
+        );
+        undo();
+        check!("one undo brings the app and its clips back", !app().ignores("com.apple.Notes") && shown().len() == 4);
+    }
+
+    start();
+    let menu = app().with_panel(|p| p.clip_menu(1)).unwrap();
+    if let Some(item) = items(&menu).iter().position(|i| i.0 == (tr().never_and_delete)("Notes")) {
+        app().delete(&[id("due")]);
+        app().toggle_pin(&[id("tre")]);
+        app().apply(Settings { notify: true, ..app().settings() });
+        text("quattro");
+        check!("the last copy has a notice", app().notified() == Some(id("quattro")));
+        super::helpers::write_items(board, &[&[(uti::TEXT, b"in ritardo")]]);
+        super::HELD.store(board.changeCount(), std::sync::atomic::Ordering::Relaxed);
+        app().check_pasteboard(super::helpers::origin("Notes"));
+        check!("a copy from Notes is still coming", app().pending() == 1);
+        menu.performActionForItemAtIndex(item as isize);
+        super::HELD.store(0, std::sync::atomic::Ordering::Relaxed);
+        look_at_board(mtm, "Notes");
+        check!("the late answer stayed out", titles("ritardo").is_empty());
+        check!(
+            "only the new deletions count, the pin stays and the notice goes",
+            shown() == ["tre"] && says().contains(&(tr().found)(2)) && app().notified().is_none()
+        );
+        copy(mtm, board, "Mail", &[&[(uti::TEXT, b"quattro")]]);
+        check!("copied in another app, a clip is back", shown() == ["tre", "quattro"]);
+        undo();
+        check!("the first undo leaves the earlier deletion alone", shown() == ["tre", "quattro", "uno"]);
+        undo();
+        check!("the second undo brings that one back too", shown().len() == 4);
+        close();
+        check!("the pin survives closing", on_disk().first().is_some_and(|t| t == "tre"));
+    }
+    start();
+    app().with_panel(|p| p.select_first());
+
     // An app, by name.
     let menu = || {
         let menu = app().with_panel(|p| p.clip_menu(1)).expect("the panel is open");
@@ -971,22 +1050,27 @@ pub(super) fn undoing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
         menu.itemArray().iter().map(line).collect::<Vec<_>>()
     };
     let never = (tr().never_save_from)("Notes");
-    check!("never save stays away from delete", menu().ends_with(&[never.clone(), "-".into(), tr().delete.into()]));
+    let past = (tr().never_and_delete)("Notes");
+    let delete_items = ["-".into(), tr().copy_and_delete.into(), tr().delete.into()];
+    check!("never save stays away from delete", {
+        menu().ends_with(&[&[never.clone(), past.clone()], &delete_items[..]].concat())
+    });
     app().with_panel(|p| p.point_at_row(1));
-    app().never_save_from("com.apple.Notes", "Notes");
+    app().never_save_from("com.apple.Notes", "Notes", false);
     check!("the footer says that too", says() == (tr().did_ignore)("Notes") && button().is_some());
     check!("and the menu does not offer it again", {
         let menu = menu();
         !menu.contains(&never)
-            && menu.ends_with(&["-".into(), tr().delete.into()])
-            && !menu.ends_with(&["-".into(), "-".into(), tr().delete.into()])
+            && !menu.contains(&past)
+            && menu.ends_with(&delete_items)
+            && !menu.ends_with(&[&["-".into()][..], &delete_items].concat())
     });
     undo();
     check!("until it is undone", menu().contains(&never));
 
     // A long name leaves room for the button, whatever the width.
     let long = "Un’applicazione dal nome davvero molto lungo, di quelle che non finiscono mai";
-    app().never_save_from("com.example.long", long);
+    app().never_save_from("com.example.long", long, false);
     let fits = || {
         let (b, main) = (button().expect("the button"), app().with_panel(|p| p.windows().0).expect("the panel"));
         let right = b.convertRect_toView(b.bounds(), None).max().x;
@@ -1160,7 +1244,10 @@ pub(super) fn deleting(mtm: MainThreadMarker, board: &NSPasteboard) {
             app().with_panel(|p| p.set_filter(2));
             undo();
         };
-        for (how, empty) in [("escape", &escape as &dyn Fn()), ("cutting", &cut), ("undoing", &bring_back)] {
+        let show = || press(mtm, 37, "l", command);
+        let ways: [(&str, &dyn Fn()); 4] =
+            [("escape", &escape), ("cutting", &cut), ("undoing", &bring_back), ("command-L", &show)];
+        for (how, empty) in ways {
             start();
             write("tre");
             empty();

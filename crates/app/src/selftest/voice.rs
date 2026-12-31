@@ -304,12 +304,13 @@ pub(super) fn exploring(mtm: MainThreadMarker, board: &NSPasteboard) {
     let actions = |id: i64| app().with_panel(|p| p.spoken_actions(id)).expect("the panel is open");
     let offered = |id: i64| actions(id).iter().map(|a| a.name().to_string()).collect::<Vec<_>>();
     let never = (tr().never_save_from)("Safari");
+    let past = (tr().never_and_delete)("Safari");
     check!("a picture offers what its menu has", {
-        offered(ids[2]) == [tr().copy, tr().unpin, tr().rename, tr().save_image, tr().share, &never, tr().delete]
+        offered(ids[2]) == [tr().copy, tr().unpin, tr().rename, tr().save_image, tr().share, &never, &past, tr().delete]
     });
     check!("and so does a link", {
         let all = [tr().copy, tr().edit, tr().pin, tr().rename, tr().open_page, tr().share];
-        offered(ids[1]) == [&all[..], &[&never, tr().delete]].concat()
+        offered(ids[1]) == [&all[..], &[&never, &past, tr().copy_and_delete, tr().delete]].concat()
     });
     let run = |id: i64, name: &str| {
         let action = actions(id).iter().find(|a| a.name().to_string() == name).expect("the action");

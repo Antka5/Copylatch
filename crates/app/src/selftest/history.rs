@@ -798,6 +798,8 @@ pub(super) fn clearing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     app().set_erase_due();
     app().erase_if_due(std::time::Instant::now());
     check!("what cannot be erased is said, and does not come back", warns() && titles("") == ["fissato"]);
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"fissato")]]);
+    check!("a fresh copy cannot dismiss a failed clear", app().troubles().has(Trouble::Erasing));
     meddle(dir, "DROP TRIGGER refuse");
     app().set_erase_due();
     app().erase_if_due(std::time::Instant::now());
@@ -986,12 +988,18 @@ pub(super) fn quitting(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     BufReader::new(lock.stdout.take().unwrap()).read_line(&mut ready).unwrap();
     assert_eq!(ready.trim(), "ready");
     ALERTS.take();
+    // SQLite adds up the naps it asks for, not the time that passes: on a slow Mac the same
+    // five seconds take nine. So this counts in waits, and quitting may take only one.
+    let start = std::time::Instant::now();
+    assert!(app().store().set_name(deleted, "no").is_err());
+    let one = start.elapsed().as_secs_f64();
+    assert!(one > 4.0, "the history was not locked");
     let start = std::time::Instant::now();
     quit();
     let took = start.elapsed().as_secs_f64();
     assert!(lock.wait().unwrap().success());
-    check!(format!("a locked history does not hold up shutdown ({took:.1} s)"), {
-        took < 10.0 && ALERTS.take().is_empty() && titles("resta") == ["resta"] && !app().store().is_clearing()
+    check!(format!("a locked history does not hold up shutdown ({took:.1} s, one wait {one:.1} s)"), {
+        took < one * 1.7 && ALERTS.take().is_empty() && titles("resta") == ["resta"] && !app().store().is_clearing()
     });
     app().close_panel();
     app().finish_erasing();
@@ -1155,6 +1163,221 @@ pub(super) fn old_name(dir: &Path) {
     std::fs::write(old.join("history.sqlite"), "newer").expect("history");
     check!("and never replaced", crate::app::history_folder(&support) == new && read(&new) == "from ClipStack");
     check!("nor is the other one touched", read(&old) == "newer");
+}
+
+/// Only the unpinned clips counted in the question, once.
+pub(super) fn deleting_lately(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    app().close_panel();
+    app().finish_deleting();
+    app().apply(Settings::default());
+    delete_all();
+    let icon = app().icon_menu();
+    let clear = items(&icon).iter().position(|i| i.0 == tr().clear_history).unwrap();
+    let Some(menu) = icon.itemAtIndex(clear as isize - 1).and_then(|i| i.submenu()) else {
+        check!("the icon offers to delete the last minutes before clearing everything", false);
+        return;
+    };
+    let minutes = [5, 15, 60];
+    let entries: Vec<_> = menu.itemArray().iter().map(|i| (i.title().to_string(), i.tag() as i64)).collect();
+    check!("the three intervals are those on the items", entries == minutes.map(|n| ((tr().minutes)(n), n)));
+    let choose = |i: usize, yes: bool| {
+        ALERTS.take();
+        super::DETAIL.take();
+        super::DELETION.set(yes);
+        menu.performActionForItemAtIndex(i as isize);
+        super::DELETION.take();
+        (ALERTS.take(), super::DETAIL.take())
+    };
+    let text = |s: &str| {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+        app().on_pasteboard().expect("the clip just copied, even with one in the future")
+    };
+    let rows =
+        || app().store().rows(&Query::default(), None).unwrap().into_iter().map(|r| r.id).collect::<HashSet<_>>();
+    for (i, n) in minutes.into_iter().enumerate() {
+        let now = system::now();
+        let times = [4, 14, 59, 61, -1, 90, 3];
+        let ids = times.map(|ago| {
+            let id = text(&format!("minuti {ago}"));
+            app().store().touch(id, now - ago * 60_000).unwrap();
+            id
+        });
+        app().store().touch(ids[5], now).unwrap();
+        app().store().set_pinned(ids[6], true).unwrap();
+        let (said, detail) = choose(i, false);
+        check!(
+            format!("cancel keeps all seven after counting the last {n} minutes"),
+            said == [(tr().last_question)(n)]
+                && detail == format!("{}. {}", (tr().found)(i as u64 + 2), tr().clear_detail)
+                && rows() == ids.into_iter().collect()
+        );
+        choose(i, true);
+        let kept = [ids[i + 1..5].to_vec(), vec![ids[6]]].concat();
+        check!(
+            format!("only the counted clips go for {n} minutes"),
+            rows() == kept.into_iter().collect() && !app().can_undo()
+        );
+        check!("no question with nothing left", choose(i, true).0 == [(tr().nothing_lately)(n)]);
+        delete_all();
+    }
+
+    let card = format!("4539 1488 {}", "0343 6467");
+    let hidden = text(&card);
+    check!("a hidden clip is in the interval", app().store().is_hidden(hidden).unwrap());
+    choose(0, true);
+    check!("and goes with it", rows().is_empty() && !app().store().is_hidden(hidden).unwrap());
+
+    text("una");
+    app().open_settings();
+    let prefs = app().prefs().expect("the settings");
+    prefs.select_tab(2);
+    let in_use = || {
+        let (count, bytes) = app().store().usage().unwrap();
+        let s = (tr().clips)(count, &crate::strings::bytes(bytes));
+        let page = prefs.window().contentView().expect("the page");
+        find::<NSTextField>(&page).iter().any(|f| f.stringValue().to_string() == s)
+    };
+    check!("one clip in use", in_use());
+    choose(0, true);
+    app().finish_erasing();
+    check!("open settings count again after the deletion", app().store().usage().unwrap().0 == 0 && in_use());
+    prefs.select_tab(0);
+    prefs.window().close();
+
+    // Two copies already read but not yet handed to the app. Neither is in the question.
+    let [again, pin, used, gone] = ["ancora", "fisso", "usato", "via"].map(text);
+    for (held, s) in [(&super::HELD, "prima"), (&super::ALSO_HELD, "seconda")] {
+        write_items(board, &[&[(uti::TEXT, s.as_bytes())]]);
+        held.store(board.changeCount(), Relaxed);
+        app().check_pasteboard(origin("Mail"));
+        wait(mtm, &|| app().waiting() == 0);
+    }
+    check!("both answers are ready", app().pending() == 2);
+    super::MEANWHILE.set(Some(Box::new(move || {
+        app().store().set_pinned(pin, true).unwrap();
+        app().store().touch(used, system::now()).unwrap();
+        super::HELD.store(0, Relaxed);
+        super::ALSO_HELD.store(0, Relaxed);
+        copy(mtm, app().board(), "Mail", &[&[(uti::TEXT, b"ancora"), (uti::HTML, b"<b>ancora</b>")]]);
+        copy(mtm, app().board(), "Mail", &[&[(uti::TEXT, b"nuova")]]);
+    })));
+    let started = std::time::Instant::now();
+    let (_, detail) = choose(0, true);
+    check!(
+        "one wait for both, then only the four already in the history are counted",
+        started.elapsed().as_millis() >= 950 && detail.contains(&(tr().found)(4))
+    );
+    check!(
+        "a new format, pin, use and all later arrivals survive",
+        rows().len() == 6
+            && !rows().contains(&gone)
+            && rows().is_superset(&HashSet::from([pin, again, used]))
+            && app().store().is_formatted(again).unwrap()
+    );
+    delete_all();
+
+    text("pannello");
+    super::MEANWHILE.set(Some(Box::new(|| app().open_panel(false))));
+    choose(0, true);
+    check!("a panel reopened while confirming cannot undo the deletion", rows().is_empty() && !app().can_undo());
+    app().close_panel();
+    app().finish_deleting();
+
+    // The next copy waits until the previous one is known to have ended a pause.
+    super::ASKED.store(false, Relaxed);
+    app().pause_until(Settings::UNTIL_NEXT_COPY);
+    write_items(board, &[&[(uti::TEXT, b"salta")]]);
+    super::HELD.store(board.changeCount(), Relaxed);
+    app().check_pasteboard(origin("Notes"));
+    check!("the answer to the pause is held", wait(mtm, &|| super::ASKED.load(Relaxed)));
+    write_items(board, &[&[(uti::TEXT, b"dopo")]]);
+    check!("nothing has arrived yet", choose(0, true).0 == [(tr().nothing_lately)(5)]);
+    super::HELD.store(0, Relaxed);
+    check!(
+        "the following copy still comes",
+        wait(mtm, &|| {
+            app().check_pasteboard(origin("Notes"));
+            titles("") == ["dopo"]
+        })
+    );
+    let refuse = "CREATE TRIGGER refusal BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT,'a test'); END";
+    meddle(dir, refuse);
+    choose(0, true);
+    check!(
+        "a refusal is visible and the clip is not counted twice",
+        app().troubles().has(Trouble::Erasing)
+            && app().deleted().contains(&newest())
+            && choose(0, true).0 == [(tr().nothing_lately)(5)]
+    );
+    meddle(dir, "DROP TRIGGER refusal");
+    check!(
+        "the clip would be back on reopening",
+        Store::open(&dir.join("history.sqlite")).unwrap().rows(&Query::default(), None).unwrap().len() == 1
+    );
+    app().set_erase_due();
+    app().erase_if_due(std::time::Instant::now());
+    check!("retry erases it", rows().is_empty() && !app().troubles().has(Trouble::Erasing));
+
+    let marks = [
+        "texto01357824680",
+        "pagina1357824680",
+        "nombre1357824680",
+        "thumb01357824680",
+        "words01357824680",
+        "search1357824680",
+    ];
+    let page = format!("https://example.com/{}", marks[1]);
+    let body = marks[0].repeat(2048);
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, body.as_bytes()), (uti::CHROMIUM_SOURCE, page.as_bytes())]]);
+    let id = newest();
+    app().rename(id, marks[2]);
+    let picture = painting(256, 256, 22, NSBitmapImageFileType::PNG);
+    copy(mtm, board, "Safari", &[&[(uti::PNG, &picture)]]);
+    let image = newest();
+    app().store().set_image_text(image, Some(marks[4])).unwrap();
+    meddle(
+        dir,
+        &format!(
+            "UPDATE thumbs SET png=CAST(png || '{}' AS BLOB) WHERE clip={image}; UPDATE search SET folded='{}' WHERE clip={id}",
+            marks[3], marks[5]
+        ),
+    );
+    let traces = || {
+        let mut found = [false; 6];
+        for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()) {
+            let bytes = std::fs::read(file.path()).unwrap();
+            for (i, mark) in marks.iter().enumerate() {
+                found[i] |= bytes.windows(mark.len()).any(|w| w == mark.as_bytes());
+            }
+        }
+        found
+    };
+    app().store().release_memory();
+    let before = traces();
+    check!(format!("all six marks are present first {before:?}"), before == [true; 6]);
+    choose(0, true);
+    wait(mtm, &|| app().deleted().is_empty());
+    app().store().release_memory();
+    let after = traces();
+    check!(
+        format!("no text, page, name, thumbnail, image text or search words in the files {after:?}"),
+        rows().is_empty() && after == [false; 6]
+    );
+
+    let [first, middle, last] = ["uno", "due", "tre"].map(text);
+    app().store().set_pinned(first, true).unwrap();
+    app().store().set_pinned(last, true).unwrap();
+    app().use_in_turn(&[first, middle, last], false, false);
+    choose(0, true);
+    check!(
+        "the line continues without the deleted clip",
+        app().queue().waiting() == [first, last] && !rows().contains(&middle)
+    );
+    app().queue().stop();
+    delete_all();
+    meddle(dir, "ALTER TABLE clips RENAME TO gone");
+    check!("a read error is not an empty history", choose(0, true).0 == [tr().not_cleared]);
+    meddle(dir, "ALTER TABLE gone RENAME TO clips");
 }
 
 static HOLD_EXPORT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);

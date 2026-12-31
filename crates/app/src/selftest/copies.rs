@@ -240,10 +240,205 @@ pub(super) fn behaviour(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path)
     check!("settings are freed when closed", app().prefs().is_none());
 }
 
+pub static NO_HISTORY_METHOD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static LOOK: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static WAITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Let the main thread add a marker between the item list and the named pasteboard.
+pub fn after_items() {
+    if LOOK.load(Relaxed) > 0 && LOOK.fetch_sub(1, Relaxed) == 1 {
+        WAITING.store(true, Relaxed);
+        while WAITING.load(Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+}
+
+thread_local! {
+    static REPLACE_AT_PAGE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Another app copies during the last look at the page of the first one.
+pub fn replace_at_page(board: &NSPasteboard) {
+    if REPLACE_AT_PAGE.take() {
+        write_items(board, &[&[(uti::TEXT, b"seconda"), ("org.nspasteboard.ConcealedType", b"")]]);
+    }
+}
+
+fn changing_markers(mtm: MainThreadMarker, board: &NSPasteboard) {
+    // SAFETY: plain initializer.
+    let slow: Retained<SlowApp> = unsafe { msg_send![SlowApp::alloc(mtm), init] };
+    let concealed = "org.nspasteboard.ConcealedType";
+    for (look, skip, mark) in [
+        (1, false, concealed),
+        (1, true, concealed),
+        (1, true, "org.nspasteboard.TransientType"),
+        (2, false, concealed),
+    ] {
+        if skip {
+            app().pause_until(Settings::UNTIL_NEXT_COPY);
+        }
+        board.clearContents();
+        if look == 1 {
+            let item = NSPasteboardItem::new();
+            item.setDataProvider_forTypes(
+                objc2::runtime::ProtocolObject::from_ref(&*slow),
+                &NSArray::from_slice(&[&*NSString::from_str(uti::TEXT)]),
+            );
+            board.writeObjects(&NSArray::from_retained_slice(&[objc2::runtime::ProtocolObject::from_retained(item)]));
+        } else {
+            board.setString_forType(ns_string!("nascosta"), &NSString::from_str(uti::TEXT));
+            HELD.store(board.changeCount(), Relaxed);
+        }
+        let count = board.changeCount();
+        REQUESTS.store(0, Relaxed);
+        LOOK.store(look, Relaxed);
+        app().check_pasteboard(origin("Safari"));
+        check!("between the two lists of types", wait(mtm, &|| WAITING.load(Relaxed)));
+        board.setString_forType(ns_string!(""), &NSString::from_str(mark));
+        check!("the late marker belongs to this copy", board.changeCount() == count);
+        WAITING.store(false, Relaxed);
+        if look == 2 {
+            wait(mtm, &|| app().waiting() == 0);
+            board.clearContents();
+            HELD.store(0, Relaxed);
+        }
+        wait(mtm, &|| app().pending() == 0);
+        check!(
+            format!("late {mark} at look {look}, skipping {skip}: no request or saved text"),
+            REQUESTS.load(Relaxed) == 0 && titles("").is_empty() && app().paused() == (mark != concealed)
+        );
+        if app().paused() {
+            app().pause_until(0);
+        }
+        app().store().clear().unwrap();
+    }
+
+    for remote in [false, true] {
+        let mut data = vec![(uti::TEXT, &b"prima"[..]), (uti::CHROMIUM_SOURCE, b"https://example.org")];
+        if remote {
+            data.push(("com.apple.is-remote-clipboard", b""));
+        }
+        REPLACE_AT_PAGE.set(true);
+        copy(mtm, board, "Chrome", &[&data]);
+        look_at_board(mtm, "Safari");
+        check!(
+            format!("a change during the last page check cannot reject the previous copy, remote {remote}"),
+            !REPLACE_AT_PAGE.get() && titles("") == ["prima"]
+        );
+        app().store().clear().unwrap();
+    }
+}
+
+/// On a pasteboard of our own, what a private window asks of macOS.
+fn expires(board: &NSPasteboard) -> bool {
+    if !board.respondsToSelector(objc2::sel!(_setExpirationDate:))
+        || !board.respondsToSelector(objc2::sel!(_shouldExcludeFromHistory))
+    {
+        println!("This macOS does not tell histories about expiring copies");
+        return false;
+    }
+    board.clearContents();
+    let date = objc2_foundation::NSDate::dateWithTimeIntervalSinceNow(300.);
+    // SAFETY: the selector takes a date, and is present here.
+    unsafe {
+        let _: bool = msg_send![board, _setExpirationDate: &*date];
+    }
+    true
+}
+
+fn private_copies(mtm: MainThreadMarker, board: &NSPasteboard, skipping: bool) {
+    if skipping {
+        app().pause_until(Settings::UNTIL_NEXT_COPY);
+    }
+    if !expires(board) {
+        if skipping {
+            app().pause_until(0);
+        }
+        return;
+    }
+    REQUESTS.store(0, Relaxed);
+    let text = NSString::from_str(uti::TEXT);
+    // SAFETY: plain initializer.
+    let slow: Retained<SlowApp> = unsafe { msg_send![SlowApp::alloc(mtm), init] };
+    let item = NSPasteboardItem::new();
+    item.setDataProvider_forTypes(objc2::runtime::ProtocolObject::from_ref(&*slow), &NSArray::from_slice(&[&*text]));
+    board.writeObjects(&NSArray::from_retained_slice(&[objc2::runtime::ProtocolObject::from_retained(item)]));
+    app().check_pasteboard(origin("Safari"));
+    check!("a private promise is never asked for, even when skipping", app().pending() == 0 && !app().paused());
+    look_at_board(mtm, "Safari");
+    check!(
+        "nothing is said and the provider never gave its password",
+        !app().troubles().has(Trouble::Late)
+            && REQUESTS.load(Relaxed) == 0
+            && !crate::pasteboard::marked(&crate::pasteboard::types(board))
+    );
+    copy(mtm, board, "Safari", &[&[(uti::TEXT, b"pubblica")]]);
+    check!("the next copy is saved", titles("") == ["pubblica"]);
+    app().store().clear().unwrap();
+    if skipping {
+        return;
+    }
+
+    let private = || {
+        expires(board);
+        board.setString_forType(ns_string!("riservata"), &text);
+        app().check_pasteboard(origin("Safari"));
+    };
+    private();
+    look_at_board(mtm, "Safari");
+    check!("an expiring text is never saved", titles("").is_empty());
+    NO_HISTORY_METHOD.store(true, Relaxed);
+    private();
+    look_at_board(mtm, "Safari");
+    NO_HISTORY_METHOD.store(false, Relaxed);
+    check!("without the method a text still comes in", titles("") == ["riservata"]);
+    app().store().clear().unwrap();
+
+    let remote = "com.apple.is-remote-clipboard";
+    for concealed in [false, true] {
+        expires(board);
+        board.setString_forType(ns_string!("telefono"), &text);
+        board.setString_forType(ns_string!(""), &NSString::from_str(remote));
+        if concealed {
+            board.setString_forType(ns_string!(""), ns_string!("org.nspasteboard.ConcealedType"));
+        }
+        look_at_board(mtm, "Notes");
+        check!("another device is welcome unless concealed", titles("").len() == usize::from(!concealed));
+        app().store().clear().unwrap();
+    }
+    for (name, other) in [("locale", false), ("lontana", true), ("esclusa", false)] {
+        let mut data = vec![(uti::TEXT, name.as_bytes())];
+        if other {
+            data.push((remote, b""));
+        }
+        copy_only(board, &[&data]);
+        HELD.store(board.changeCount(), Relaxed);
+        app().check_pasteboard(origin("Notes"));
+        check!("an answer is ready", wait(mtm, &|| app().waiting() == 0) && app().pending() == 1);
+        if name == "esclusa" {
+            app().apply(Settings { ignored_apps: vec!["com.apple.Notes".into()], ..Settings::default() });
+        }
+        private();
+        HELD.store(0, Relaxed);
+        look_at_board(mtm, "Safari");
+        check!(
+            format!("a later private copy cannot decide for {name}"),
+            if name == "esclusa" { titles("").is_empty() } else { titles("") == [name] }
+        );
+        app().store().clear().unwrap();
+    }
+    app().apply(Settings::default());
+}
+
 /// Copies made of several steps or several things.
 pub(super) fn odd_copies(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().store().clear().expect("cleared");
     app().apply(Settings::default());
+    changing_markers(mtm, board);
+    private_copies(mtm, board, false);
     let kinds = |id: i64| -> Vec<(u32, String)> {
         app().store().representations(id).expect("contents").into_iter().map(|r| (r.item, r.uti)).collect()
     };
@@ -395,6 +590,7 @@ define_class!(
     unsafe impl NSPasteboardItemDataProvider for SlowApp {
         #[unsafe(method(pasteboard:item:provideDataForType:))]
         fn provide(&self, board: Option<&NSPasteboard>, item: &NSPasteboardItem, kind: &NSString) {
+            REQUESTS.fetch_add(1, Relaxed);
             let (marker, data) = match kind.to_string().as_str() {
                 uti::CHROMIUM_SOURCE => return,
                 uti::HTML => (uti::CHROMIUM_SOURCE, PASSWORD_PAGE),
@@ -747,6 +943,7 @@ pub(super) fn skipping(mtm: MainThreadMarker, board: &NSPasteboard) {
         check!("the panel agrees", says == waits);
         waits
     };
+    private_copies(mtm, board, true);
     text("Notes", "prima");
     let first = app().store().rows(&Query::default(), None).expect("rows")[0].id;
 
@@ -1120,13 +1317,13 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
     text(&one);
     let hidden = first().expect("a clip").id;
     open();
-    app().never_save_from("com.apple.Terminal", "Terminal");
+    app().never_save_from("com.apple.Terminal", "Terminal", false);
     check!("never save takes it from the list, and not the others", {
         app().deleted().contains(&hidden) && app().with_panel(|p| p.count()) == Some(1)
     });
     press(mtm, 6, "z", command);
     check!("undo brings it back", app().deleted().is_empty() && app().with_panel(|p| p.count()) == Some(2));
-    app().never_save_from("com.apple.Terminal", "Terminal");
+    app().never_save_from("com.apple.Terminal", "Terminal", false);
     app().close_panel();
     check!("without it, it is gone", {
         wait(mtm, &|| app().store().clip(hidden).expect("read").is_none()) && count() == 1

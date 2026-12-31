@@ -1,6 +1,6 @@
 //! The settings window. Like the panel, it exists only while it is open.
 
-use crate::app::{alert, app};
+use crate::app::{add_answers, alert, app, not_cleared};
 use crate::login;
 use crate::maccy;
 use crate::panel::{MARGIN, RADIUS, WIDTH};
@@ -19,14 +19,15 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::NSAccessibility;
 use objc2_app_kit::{
-    NSAppearanceCustomization, NSApplication, NSBackgroundStyle, NSBackingStoreType, NSBezelStyle, NSBezierPath,
-    NSButton, NSColor, NSControlSize, NSControlStateValueOff, NSControlStateValueOn, NSControlTextEditingDelegate,
-    NSEvent, NSFocusRingType, NSFont, NSGridCellPlacement, NSGridRowAlignment, NSGridView, NSImageView,
-    NSLayoutAttribute, NSLayoutConstraint, NSModalResponseOK, NSObjectNSKeyValueBindingCreation, NSOpenPanel,
-    NSPopUpButton, NSScrollView, NSStackView, NSTabView, NSTabViewController, NSTabViewControllerTabStyle,
-    NSTabViewItem, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource, NSTableViewDelegate,
-    NSTextField, NSTitleBinding, NSUserInterfaceLayoutOrientation, NSView, NSViewController, NSVisualEffectMaterial,
-    NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDelegate, NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSAppearanceCustomization, NSApplication, NSBackgroundStyle, NSBackingStoreType, NSBezelStyle,
+    NSBezierPath, NSButton, NSColor, NSControlSize, NSControlStateValueOff, NSControlStateValueOn,
+    NSControlTextEditingDelegate, NSEvent, NSFocusRingType, NSFont, NSGridCellPlacement, NSGridRowAlignment,
+    NSGridView, NSImageView, NSLayoutAttribute, NSLayoutConstraint, NSModalResponseOK,
+    NSObjectNSKeyValueBindingCreation, NSOpenPanel, NSPopUpButton, NSScrollView, NSStackView, NSTabView,
+    NSTabViewController, NSTabViewControllerTabStyle, NSTabViewItem, NSTableCellView, NSTableColumn, NSTableView,
+    NSTableViewDataSource, NSTableViewDelegate, NSTextField, NSTitleBinding, NSUserInterfaceLayoutOrientation, NSView,
+    NSViewController, NSVisualEffectMaterial, NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowDelegate,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSInteger, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -1256,14 +1257,30 @@ impl Prefs {
 
     pub fn add_apps(&self, chosen: &NSArray<NSURL>) {
         let mut s = app().settings();
+        let before = s.ignored_apps.len();
         for id in chosen.iter().filter_map(|u| NSBundle::bundleWithURL(&u)?.bundleIdentifier()) {
             let id = id.to_string();
             if !s.ignored_apps.contains(&id) {
                 s.ignored_apps.push(id);
             }
         }
+        let added = s.ignored_apps[before..].to_vec();
         app().apply(s);
         self.refresh();
+        let mut clips = Vec::new();
+        let mut names = Vec::new();
+        for id in added {
+            let found = app().store().last_from(&id);
+            match found {
+                Ok(found) if !found.is_empty() => {
+                    clips.extend(found);
+                    names.push(maccy::app_name(&id).unwrap_or(id));
+                }
+                Ok(_) => {}
+                Err(e) => return app().alert(&not_cleared(self.mtm(), &e.to_string())),
+            }
+        }
+        app().ask_deletion(clips, |n| (n > 0).then(|| past_question(self.mtm(), n, &names.join(", "))));
     }
 
     #[cfg(feature = "self-test")]
@@ -1397,4 +1414,12 @@ impl Prefs {
             t.setSelectedTabViewItemIndex(index);
         }
     }
+}
+
+pub fn past_question(mtm: MainThreadMarker, n: usize, apps: &str) -> Retained<NSAlert> {
+    let t = tr();
+    let detail = (t.past_detail)(&(t.found)(n as u64), apps);
+    let alert = alert(mtm, t.past_question, &format!("{detail} {}", t.clear_detail), None);
+    add_answers(&alert, t.delete, t.keep, true);
+    alert
 }

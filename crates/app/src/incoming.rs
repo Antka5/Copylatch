@@ -5,7 +5,7 @@
 //! our memory for as long as it is on the pasteboard. So the contents are asked to the
 //! Pasteboard Manager, which is older and lies under it: what it gives is only ours.
 
-use crate::pasteboard::{MAX_BYTES, Origin, marked};
+use crate::pasteboard::{self, MAX_BYTES, Origin, marked};
 use crate::{images, system};
 use copylatch_core::classify::{is_image, keeps_passwords};
 use copylatch_core::store::Thumbnail;
@@ -89,9 +89,7 @@ pub struct Copy {
 impl Copy {
     /// Frees it, and gives the memory back to macOS.
     pub fn free(self) {
-        let large: Vec<usize> = self.capture.reps.iter().map(|r| r.data.len()).filter(|n| *n >= LARGE).collect();
-        drop(self);
-        large.into_iter().for_each(system::give_back);
+        self.capture.reps.into_iter().for_each(|r| free(r.data));
     }
 }
 
@@ -120,20 +118,24 @@ pub enum Answer {
 /// with nothing in it. When something else has taken its place nobody knows any more: then
 /// the answer is no, because the next copy may be the one that was not to be saved.
 pub fn ask(r: &Request) -> Answer {
-    Answer::IsACopy(autoreleasepool(|_| {
+    let answer = autoreleasepool(|_| {
         let Some(board) = Board::of(&NSString::from_str(&r.board), r.count) else { return false };
         let Some(items) = board.items() else { return false };
-        let is = if items.iter().any(Item::is_private) {
-            items.iter().any(Item::is_password)
-        } else {
+        let is = board.private_copy(&items).unwrap_or_else(|| {
             board.page(&items).is_none()
                 || items.iter().any(|i| !matches!(board.data(i, uti::TEXT, MAX_BYTES), Data::Bytes(d) if d.is_empty()))
-        };
+        });
         // A program may say only now that it is there for a moment.
         let Some(items) = board.look_again() else { return false };
-        let is = if items.iter().any(Item::is_private) { items.iter().any(Item::is_password) } else { is };
+        let is = board.private_copy(&items).unwrap_or(is);
         is && board.is_the_same()
-    }))
+    });
+    #[cfg(feature = "self-test")]
+    {
+        crate::selftest::ASKED.store(true, Relaxed);
+        crate::selftest::hold_back(r.count);
+    }
+    Answer::IsACopy(answer)
 }
 
 /// Reads a copy and makes it ready. The page is checked first, so what is already known as
@@ -156,7 +158,7 @@ pub fn read(r: &Request) -> Answer {
 fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
     let board = Board::of(&NSString::from_str(&r.board), r.count).ok_or(Answer::OnPurpose)?;
     let items = board.items().ok_or(Answer::OnPurpose)?;
-    if items.iter().any(Item::is_private) {
+    if board.private_copy(&items).is_some() || !board.is_the_same() {
         return Err(Answer::OnPurpose);
     }
     let source = board.page(&items).ok_or(Answer::OnPurpose)?;
@@ -220,16 +222,16 @@ fn paged(items: &[Item]) -> Vec<usize> {
 /// The same, now. It only looks at the names of the formats, so no app is kept waiting.
 /// `None` if another copy has come, or if macOS cannot say it.
 pub fn paged_now(board: &NSPasteboard, count: isize) -> Option<Vec<usize>> {
+    #[cfg(feature = "self-test")]
+    crate::selftest::replace_at_page(board);
     let board = Board::of(&board.name(), count)?;
     let items = board.items()?;
     board.is_the_same().then(|| paged(&items))
 }
 
 pub fn free(data: Vec<u8>) {
-    let size = data.len();
-    drop(data);
-    if size >= LARGE {
-        system::give_back(size);
+    if data.len() >= LARGE {
+        system::free_large(data);
     }
 }
 
@@ -401,6 +403,21 @@ impl Board {
         Some(first)
     }
 
+    /// If this must stay out, whether it counts as the copy to skip. An app may
+    /// have added a marker since we read the list of items, without changing the count.
+    fn private_copy(&self, items: &[Item]) -> Option<bool> {
+        if items.iter().any(Item::is_private) {
+            return Some(items.iter().any(Item::is_password));
+        }
+        #[cfg(feature = "self-test")]
+        crate::selftest::after_items();
+        let types = pasteboard::types(&self.named);
+        if marked(&types) {
+            return pasteboard::is_a_copy(&types);
+        }
+        pasteboard::asks_to_stay_out(&self.named, &types).then_some(true)
+    }
+
     /// No other copy has taken its place.
     fn is_the_same(&self) -> bool {
         self.named.changeCount() == self.count
@@ -417,7 +434,7 @@ impl Board {
     /// it, and what was seen before is of this copy.
     fn still_public(&self) -> Option<(Vec<u8>, Vec<usize>)> {
         let items = self.look_again()?;
-        if items.iter().any(Item::is_private) {
+        if self.private_copy(&items).is_some() {
             return None;
         }
         let page = self.page(&items)?;

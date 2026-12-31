@@ -17,7 +17,7 @@ Press ⇧⌘C, find what you copied, paste it.
 - **Pastes one by one.** Choose several clips and press ⌥↩: each ⌘V gives the next, so you can fill in a form without going back to the list.
 - **Asks for no permission**, unless you want it to press ⌘V for you.
 - **Private.** No account, no statistics. Passwords are left out when the app or the browser lets Copylatch recognize them, [which is not always](#privacy). The history is not encrypted.
-- **Native.** Rust and AppKit, no web view. Ten languages, and VoiceOver.
+- **Native.** Rust and AppKit, no web view. Ten languages, and VoiceOver. [Help with a language](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
 
 > [!NOTE]
 > **macOS blocks Copylatch the first time you open it**, because it is not notarized by Apple. That takes a paid membership, which this free project does not have. [How to open it](#install).
@@ -71,6 +71,7 @@ If you drag Copylatch to the Trash yourself, both stay in `~/Library/Application
 
 - Copylatch never sends your clips anywhere, unless you share one yourself, and the text in images is read on your Mac too. The only connection Copylatch makes is to GitHub, once a day, to look for a new version. It sends nothing about you or your clips, and you can turn it off in the settings.
 - Content that an app marks as confidential, as password managers do, is never read or saved. Some password managers are also ignored by name, and you can add any app to that list.
+- Copylatch skips copies that Firefox marks as private. In Safari and Chrome it skips copies from private windows when macOS reports them. A page’s Copy button in Safari can still put text in the history.
 - The browser extensions of password managers cannot mark what they copy. In Chrome and similar browsers, Copylatch leaves out what the browser says was copied in the window of the 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, KeePassXC or Enpass extension. **A password copied from an extension in Safari or Firefox, or from what an extension shows inside a page, is saved like any other text**: copy it from the app of your password manager, or pause Copylatch for the next copy.
 - Access keys, tokens and card numbers appear as dots. They stay only in memory, never in the history, and go away after 10 minutes, unless you keep or pin them. Copylatch knows the most common kinds, not every one: a simple password looks like any other word. You can turn this off in the settings.
 - The history is in `~/Library/Application Support/Copylatch`, in a folder only your user can open. It is **not encrypted**: anyone with access to your account can read it.

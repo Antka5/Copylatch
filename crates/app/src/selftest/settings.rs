@@ -566,23 +566,36 @@ pub(super) fn commands(mtm: MainThreadMarker, board: &NSPasteboard) {
         find::<NSButton>(&side).iter().map(|b| (b.title().to_string(), tip(b))).collect::<Vec<_>>()
     };
     let never = item(&(t.never_save_from)("Safari"), "");
-    let rest = |keys: &[(String, String)]| [keys, &[never.clone(), item(t.delete, "⌘\u{8}")]].concat();
+    let past = item(&(t.never_and_delete)("Safari"), "");
+    let rest = |keys: &[(String, String)], use_up| {
+        [keys, &[never.clone(), past.clone(), item(use_up, ""), item(t.delete, "⌘\u{8}")]].concat()
+    };
     let (edit, pin, rename) = (item(t.edit, "⌘e"), item(t.pin, "⌘p"), item(t.rename, "⌘r"));
     let share = item(t.share, "");
     check!("the menu of a clip says its keys, and copying is always the same one", {
         let copies = [item(t.copy, "⌘c"), item(t.copy_plain, "⇧\r")];
-        menu(3) == rest(&[&copies[..], &[edit.clone(), pin.clone(), rename.clone(), share.clone()]].concat())
+        menu(3)
+            == rest(
+                &[&copies[..], &[edit.clone(), pin.clone(), rename.clone(), share.clone()]].concat(),
+                t.copy_and_delete,
+            )
     });
     check!("so do the buttons of the preview", {
         tips() == [item(t.pin, "⌘P"), item(t.edit, "⌘E"), item(t.copy_plain, "⇧↩")]
     });
     let real = [item(t.copy, "⌘c"), pin.clone(), rename.clone(), item(t.save_image, "⌘s"), item(t.open_page, "⌘o")];
-    check!("a picture has others", menu(4) == rest(&[&real[..], std::slice::from_ref(&share)].concat()));
+    check!(
+        "a picture has others",
+        menu(4) == rest(&[&real[..], std::slice::from_ref(&share)].concat(), t.copy_and_delete)
+    );
     check!("in the preview too", { tips() == [item(t.pin, "⌘P"), item(t.save, "⌘S"), item(t.open_page, "⌘O")] });
     app().apply(Settings { paste_directly: true, ..app().settings() });
     // Not the real key: with the menu open it would paste, whatever item one had gone to.
     let pastes = [item(t.paste, "↩"), item(t.paste_plain, "⇧\r"), item(t.copy, "⌘c")];
-    check!("return is only next to Paste", menu(3) == rest(&[&pastes[..], &[edit, pin, rename, share]].concat()));
+    check!(
+        "return is only next to Paste",
+        menu(3) == rest(&[&pastes[..], &[edit, pin, rename, share]].concat(), t.paste_and_delete)
+    );
     let icons = |menu: &NSMenu| {
         let real: Vec<_> = menu.itemArray().iter().filter(|i| i.action().is_some()).collect();
         (real.iter().filter(|i| i.image().is_some()).count(), real.len())
@@ -722,11 +735,32 @@ pub(super) fn settings_pages(mtm: MainThreadMarker, board: &NSPasteboard) {
     unsafe { remove.performClick(None) };
     check!("and it goes", !app().settings().ignored_apps.iter().any(|a| a == gone));
     let app_url = |path: &str| NSURL::fileURLWithPath(&NSString::from_str(path));
+    let calculator = "com.apple.calculator";
+    let card = format!("4539 1488 {}", "0343 6467");
+    let from_calculator = |s: &str| {
+        super::helpers::write_items(board, &[&[(uti::TEXT, s.as_bytes())]]);
+        app().check_pasteboard(crate::pasteboard::Origin {
+            id: Some(calculator.into()),
+            name: Some("Calculator".into()),
+        });
+        wait(mtm, &|| app().pending() == 0);
+    };
+    from_calculator("quarantadue");
+    from_calculator(&card);
+    check!("one hidden clip before adding its app", app().store().hidden_from(calculator).unwrap().len() == 1);
+    super::ALERTS.take();
     prefs.add_apps(&NSArray::from_retained_slice(&[
         app_url("/System/Applications/Calculator.app"),
         app_url("/System/Applications/Chess.app"),
         app_url("/System/Applications/Calculator.app"),
     ]));
+    check!(
+        "adding apps asks once, the hidden clip has gone and Escape keeps the ordinary clip",
+        super::ALERTS.take() == [tr().past_question]
+            && super::DETAIL.take().contains(&(tr().found)(1))
+            && app().store().hidden_from(calculator).unwrap().is_empty()
+            && super::helpers::titles("quarantadue").len() == 1
+    );
     let added = &app().settings().ignored_apps;
     check!(
         "several apps are added together, each one once",

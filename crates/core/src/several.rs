@@ -54,13 +54,46 @@ impl Sum {
     }
 }
 
-/// Puts a text under the others. One that was copied with the end of its last line
-/// leaves no empty line behind.
-pub fn add_text(all: &mut String, text: &str) {
-    if !all.is_empty() && !all.ends_with('\n') {
-        all.push('\n');
+#[derive(Clone, Copy)]
+pub enum Separator {
+    NewLine,
+    Space,
+    Comma,
+    Tab,
+    EmptyLine,
+}
+
+impl Separator {
+    pub const CHOICES: [Self; 4] = [Self::Space, Self::Comma, Self::Tab, Self::EmptyLine];
+}
+
+/// Adds a text with the chosen separator. The ordinary newline keeps any line ends
+/// that were already there. An explicit separator takes their place.
+fn add_text(all: &mut String, text: &str, by: Separator) {
+    if !all.is_empty() {
+        if !matches!(by, Separator::NewLine) {
+            all.truncate(all.trim_end_matches(['\n', '\r']).len());
+        }
+        let separator = match by {
+            Separator::NewLine if all.ends_with('\n') => "",
+            Separator::NewLine => "\n",
+            Separator::Space => " ",
+            Separator::Comma => ", ",
+            Separator::Tab => "\t",
+            Separator::EmptyLine => "\n\n",
+        };
+        all.push_str(separator);
     }
     all.push_str(text);
+}
+
+/// Joins the texts in order, unless one could not be read or the result is too large.
+pub fn join_texts(texts: impl IntoIterator<Item = Option<String>>, by: Separator, max_bytes: usize) -> Option<String> {
+    let mut all = String::new();
+    for text in texts {
+        add_text(&mut all, &text?, by);
+    }
+    (all.len() <= max_bytes).then_some(all)
 }
 
 /// Adds the items of a clip after those of the others.
@@ -106,12 +139,30 @@ mod tests {
     fn texts_go_one_under_the_other() {
         let join = |texts: &[&str]| {
             let mut all = String::new();
-            texts.iter().for_each(|t| add_text(&mut all, t));
+            texts.iter().for_each(|t| add_text(&mut all, t, Separator::NewLine));
             all
         };
         assert_eq!(join(&["uno", "due", "tre"]), "uno\ndue\ntre");
         assert_eq!(join(&["uno\n", "  due\r\n", "tre\n"]), "uno\n  due\r\ntre\n");
         assert_eq!(join(&["uno\n\n", "due"]), "uno\n\ndue", "an empty line that was copied stays");
+    }
+
+    #[test]
+    fn chosen_separators_take_the_place_of_trailing_line_ends() {
+        let texts = ["", "uno\n", "due\r\n", "", "tre\n"];
+        let join = |by, max| join_texts(texts.map(|t| Some(t.into())), by, max);
+        for (by, expected) in Separator::CHOICES.into_iter().zip([
+            "uno due  tre\n",
+            "uno, due, , tre\n",
+            "uno\tdue\t\ttre\n",
+            "uno\n\ndue\n\ntre\n",
+        ]) {
+            assert_eq!(join(by, expected.len()).as_deref(), Some(expected));
+            assert!(join(by, expected.len() - 1).is_none());
+        }
+        let texts = [Some("uno\r\ndue\n".into()), Some("tre".into())];
+        assert_eq!(join_texts(texts, Separator::Space, 100).as_deref(), Some("uno\r\ndue tre"));
+        assert!(join_texts([Some("uno".into()), None], Separator::Space, 100).is_none());
     }
 
     #[test]

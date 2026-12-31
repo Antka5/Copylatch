@@ -157,6 +157,13 @@ pub(super) fn collecting(mtm: MainThreadMarker, board: &NSPasteboard) {
     check!("undoable deletions are skipped", n(1));
     app().undo();
     check!("undo restores every position", n(3));
+    app().never_save_from("com.apple.Notes", "Notes", true);
+    let still = titles("");
+    check!(format!("nor are those of an app that was just left out {still:?}"), {
+        n(0) && !["one", "two", "three"].iter().any(|t| still.iter().any(|s| s == t))
+    });
+    app().undo();
+    check!("and undo brings them back too", n(3) && !app().ignores("com.apple.Notes"));
     app().delete(&[second]);
     check!(
         "deleted middle stays out",
@@ -308,6 +315,24 @@ pub(super) fn collecting(mtm: MainThreadMarker, board: &NSPasteboard) {
             );
         }
     }
+    text("already here");
+    collect();
+    text("lately one");
+    text("lately two");
+    let last = objc2_app_kit::NSMenuItem::new(mtm);
+    last.setTag(5);
+    super::DELETION.set(true);
+    super::MEANWHILE.set(Some(Box::new(move || {
+        copy(mtm, app().board(), "Notes", &[&[(uti::TEXT, b"meanwhile")]]);
+    })));
+    // SAFETY: the selector exists and takes a menu item.
+    let _: () = unsafe { objc2::msg_send![app(), deleteLast: &*last] };
+    super::DELETION.take();
+    check!("Delete the Last empties the line, but for a copy made during the question", {
+        n(1) && titles("") == ["meanwhile"]
+    });
+    app().clear();
+    stop();
     collect();
     text("panel one");
     let a = newest();

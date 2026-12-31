@@ -7,7 +7,7 @@ use crate::history_file::{self, Export};
 use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
 use crate::maccy::Import;
-use crate::panel::{Change, Panel};
+use crate::panel::{Change, Notice, Panel};
 use crate::pasteboard::{self, Give, Origin};
 use crate::prefs::Prefs;
 use crate::queue::Queue;
@@ -25,7 +25,8 @@ use crate::{views, voice};
 use copylatch_core::classify::is_image;
 use copylatch_core::secrets::{self, Secret};
 use copylatch_core::settings::Shortcut;
-use copylatch_core::store::Thumbnail;
+use copylatch_core::several::Separator;
+use copylatch_core::store::{Candidate, Thumbnail};
 use copylatch_core::{
     Arrangement, Capture, Clip, Hotkey, Keep, Kind, Look, Recovered, Representation, Retention, Settings, Store, Sum,
     Together, several, text, uti,
@@ -126,6 +127,10 @@ struct Taken {
     steady: i64,
     /// Whether keys were to be hidden.
     hides: bool,
+    /// It came from another device.
+    remote: bool,
+    /// The app asked macOS to leave it out of histories.
+    private: bool,
 }
 
 /// Whether to apply the limits, this long after the last time. A clock moved back makes
@@ -141,18 +146,26 @@ enum Undo {
     /// Clips that got a pin and went under the folded title, out of sight.
     Pinned(Vec<i64>),
     /// An app whose copies are no longer saved.
-    /// Its hidden clips go with it, and are out of the list too.
-    Ignored { id: String, name: String, hidden: Vec<i64> },
+    /// Its hidden clips go with it, and optionally the ordinary ones.
+    Ignored { id: String, name: String, gone: Vec<i64> },
 }
 
 impl Undo {
     /// What the footer says of it.
-    fn said(&self) -> String {
-        match self {
+    fn said(&self) -> Notice {
+        let text = match self {
             Undo::Deleted(ids) => several_clips(tr().did_delete, ids.len()),
             Undo::Pinned(ids) => several_clips(tr().did_pin, ids.len()),
-            Undo::Ignored { name, .. } => (tr().did_ignore)(name),
-        }
+            Undo::Ignored { name, gone, .. } => {
+                let app = (tr().did_ignore)(name);
+                if !gone.is_empty() {
+                    let deleted = several_clips(tr().did_delete, gone.len());
+                    return Notice { text: format!("{app}. {deleted}"), short: Some(deleted) };
+                }
+                app
+            }
+        };
+        Notice { text, short: None }
     }
 }
 
@@ -182,6 +195,7 @@ pub struct Ivars {
     /// The change count when our own files were put on the pasteboard, if ever.
     lent: Cell<Option<isize>>,
     front: RefCell<Origin>,
+    behind: RefCell<Option<Retained<NSRunningApplication>>>,
     status: RefCell<Option<Retained<NSStatusItem>>>,
     /// The icon is showing that something was copied.
     copied: Cell<bool>,
@@ -256,8 +270,10 @@ pub struct Ivars {
     asking_to_notify: Cell<bool>,
     /// What it said the last time.
     refuses_to_notify: Cell<bool>,
-    /// When to try again, if nothing closes before.
+    /// A paste already on its way comes first.
     erase_after: Cell<Instant>,
+    /// A disk failure delays retries only until an erasure succeeds.
+    retry_after: Cell<Instant>,
     /// Since when the app in front is there.
     in_front: Cell<Moment>,
     /// How many times we pressed ⌘V, and when. In the self-tests, when somebody did.
@@ -281,6 +297,12 @@ define_class!(
     unsafe impl NSObjectProtocol for App {}
 
     unsafe impl NSApplicationDelegate for App {
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopened(&self, _: &NSApplication, _: bool) -> bool {
+            self.come_back(login::just_now());
+            false
+        }
+
         /// Whoever asks: our menu, macOS at the end of the day, or an update.
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, _: &NSApplication) -> NSApplicationTerminateReply {
@@ -346,9 +368,15 @@ define_class!(
             // SAFETY: the notification carries the application under this key.
             let app = note.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey }));
             let origin = match app.and_then(|a| a.downcast::<NSRunningApplication>().ok()) {
-                Some(a) => Origin {
-                    id: a.bundleIdentifier().map(|s| s.to_string()),
-                    name: a.localizedName().map(|s| s.to_string()),
+                Some(a) => {
+                    let origin = Origin {
+                        id: a.bundleIdentifier().map(|s| s.to_string()),
+                        name: a.localizedName().map(|s| s.to_string()),
+                    };
+                    if a.processIdentifier() != std::process::id() as i32 {
+                        *self.ivars().behind.borrow_mut() = Some(a);
+                    }
+                    origin
                 },
                 None => Origin::frontmost(),
             };
@@ -410,6 +438,28 @@ define_class!(
             // It would cover the answer, which comes in a window of its own.
             self.close_panel();
             self.ivars().updates.check(true);
+        }
+
+        #[unsafe(method(deleteLast:))]
+        fn delete_last(&self, item: &NSMenuItem) {
+            let minutes = item.tag() as i64;
+            if !LAST_MINUTES.contains(&minutes) {
+                return;
+            }
+            self.close_panel();
+            self.finish_deleting();
+            let front = self.ivars().front.borrow().clone();
+            self.check_pasteboard(front);
+            // One deadline for all of them.
+            self.wait_for_copies(Duration::from_secs(1), |r| r.wanted);
+            self.take_answers();
+            let now = system::now();
+            let found = self.store().lately(now - minutes * 60_000, now);
+            let mtm = self.mtm();
+            match found {
+                Ok(chosen) => self.ask_deletion(chosen, |n| Some(last_question(mtm, minutes, n))),
+                Err(e) => self.alert(&not_cleared(mtm, &e.to_string())),
+            }
         }
 
         #[unsafe(method(clearHistory:))]
@@ -767,6 +817,7 @@ impl App {
             latest: RefCell::default(),
             lent: Cell::new(None),
             front: RefCell::default(),
+            behind: RefCell::default(),
             status: RefCell::default(),
             copied: Cell::new(false),
             collecting: RefCell::default(),
@@ -815,6 +866,7 @@ impl App {
             asking_to_notify: Cell::default(),
             refuses_to_notify: Cell::default(),
             erase_after: Cell::new(Instant::now()),
+            retry_after: Cell::new(Instant::now()),
             in_front: Cell::new(Moment::now()),
             pressed: Cell::new(None),
             chosen_in: Cell::new(None),
@@ -868,6 +920,7 @@ impl App {
         }
 
         *self.ivars().front.borrow_mut() = Origin::frontmost();
+        *self.ivars().behind.borrow_mut() = share::in_front();
         // SAFETY: selectors exist on this class and take one object argument.
         unsafe {
             NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(
@@ -924,24 +977,32 @@ impl App {
         }
         // Still empty, it may be about to be filled, which does not change the count.
         let types = pasteboard::types(&v.board);
-        if types.is_empty() || v.board.changeCount() != count {
+        if types.is_empty() {
+            return;
+        }
+        let private = pasteboard::asks_to_stay_out(&v.board, &types);
+        if v.board.changeCount() != count {
             return;
         }
         let next = v.next.take().filter(|(n, ..)| *n == count);
-        let (_, origin, taken) = next.unwrap_or_else(|| (count, origin, self.taken_now()));
+        let (_, origin, mut taken) = next.unwrap_or_else(|| (count, origin, self.taken_now()));
+        taken.remote |= pasteboard::is_remote(&types);
+        taken.private |= private;
         if self.is_asking() {
             *v.next.borrow_mut() = Some((count, origin, taken));
             return;
         }
         v.seen.set(count);
-        if skipping {
+        if skipping && taken.private {
+            self.end_skipping();
+        } else if skipping {
             match pasteboard::is_a_copy(&types) {
                 Some(true) => self.end_skipping(),
                 Some(false) => {}
-                None => self.start_reading(count, origin, taken, &types, true),
+                None => self.start_reading(count, origin, taken, true),
             }
-        } else if !pasteboard::marked(&types) && !origin.id.as_ref().is_some_and(|id| self.ignores(id)) {
-            self.start_reading(count, origin, taken, &types, false);
+        } else if !pasteboard::marked(&types) && self.may_store(origin.id.as_deref(), taken) {
+            self.start_reading(count, origin, taken, false);
         }
     }
 
@@ -966,13 +1027,20 @@ impl App {
     }
 
     fn taken_now(&self) -> Taken {
-        Taken { at: system::now(), steady: system::steady(), hides: self.ivars().settings.borrow().hide_secrets }
+        Taken {
+            at: system::now(),
+            steady: system::steady(),
+            hides: self.ivars().settings.borrow().hide_secrets,
+            remote: false,
+            private: false,
+        }
     }
 
-    fn start_reading(&self, count: isize, mut origin: Origin, taken: Taken, types: &[String], asks: bool) {
-        if pasteboard::is_remote(types) {
-            origin = Origin { id: None, name: Some(tr().another_device.into()) };
-        }
+    fn may_store(&self, app: Option<&str>, taken: Taken) -> bool {
+        !taken.private && self.ivars().settings.borrow().lets_in(app, taken.remote)
+    }
+
+    fn start_reading(&self, count: isize, origin: Origin, taken: Taken, asks: bool) {
         let Settings { save_images: pictures, save_files: files, .. } = *self.ivars().settings.borrow();
         let (since, progress) = (Instant::now(), Progress::default());
         self.start_thread(Reading { count, taken, origin, pictures, files, since, progress, asks, wanted: true });
@@ -991,7 +1059,12 @@ impl App {
         let request = Request {
             board: v.board.name().to_string(),
             count,
-            origin: reading.origin.clone(),
+            // Keep the front app in Reading for a second check of excluded apps.
+            origin: if reading.taken.remote {
+                Origin { id: None, name: Some(tr().another_device.into()) }
+            } else {
+                reading.origin.clone()
+            },
             pictures: reading.pictures,
             files: reading.files,
             progress: reading.progress.clone(),
@@ -1017,13 +1090,16 @@ impl App {
             r.count == count
                 && r.wanted
                 && !r.asks
+                && !r.taken.private
                 && r.progress.waits_for_contents()
                 && r.since.elapsed() >= late_after()
         };
-        if !v.troubles.has(Trouble::Late)
-            && v.readings.borrow().iter().any(late)
-            && !pasteboard::marked(&pasteboard::types(&v.board))
-        {
+        if !v.troubles.has(Trouble::Late) && v.readings.borrow().iter().any(late) && {
+            let types = pasteboard::types(&v.board);
+            !pasteboard::marked(&types)
+                && !pasteboard::asks_to_stay_out(&v.board, &types)
+                && v.board.changeCount() == count
+        } {
             self.left_out(Trouble::Late, count);
         }
     }
@@ -1061,12 +1137,17 @@ impl App {
             Answer::Copy(mut copy) => {
                 // The marker may have come after the last look of the thread.
                 let types = if is_last { pasteboard::types(&v.board) } else { Vec::new() };
-                let private = pasteboard::marked(&types);
+                let private = is_last && (pasteboard::marked(&types) || pasteboard::asks_to_stay_out(&v.board, &types));
                 // So may the address of a page, which only a thread can read.
-                let new_page = pasteboard::has_page(&types)
+                let page = pasteboard::has_page(&types)
                     && incoming::paged_now(&v.board, count)
                         .is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item)));
-                if reading.wanted && !private && !new_page {
+                // Either look can have met the next copy. Neither decides for this one.
+                let same = is_last && v.board.changeCount() == count;
+                let new_page = same && page;
+                let wanted =
+                    reading.wanted && !(same && private) && self.may_store(reading.origin.id.as_deref(), reading.taken);
+                if wanted && !new_page {
                     let Copy { capture, kind, thumb, .. } = &mut *copy;
                     if let Some(id) = self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false)
                         && v.collecting.borrow().is_some()
@@ -1076,7 +1157,7 @@ impl App {
                     }
                 }
                 copy.free();
-                if reading.wanted && !private && new_page {
+                if wanted && new_page {
                     // With the settings of then: this is still the same copy.
                     self.start_thread(Reading { since: Instant::now(), progress: Progress::default(), ..reading });
                 }
@@ -1084,7 +1165,9 @@ impl App {
             Answer::TooLarge if reading.wanted && is_last => self.left_out(Trouble::TooLarge, count),
             Answer::IsACopy(true) if reading.wanted => {
                 // The program may have said only now that it was there for a moment.
-                let passing = is_last && pasteboard::is_a_copy(&pasteboard::types(&v.board)) == Some(false);
+                let passing = is_last
+                    && pasteboard::is_a_copy(&pasteboard::types(&v.board)) == Some(false)
+                    && v.board.changeCount() == count;
                 if !passing {
                     self.end_skipping();
                 }
@@ -1115,7 +1198,7 @@ impl App {
     ) -> Option<i64> {
         #[cfg(feature = "self-test")]
         crate::selftest::storing();
-        let Taken { at, steady, hides } = taken;
+        let Taken { at, steady, hides, .. } = taken;
         // Also if the user has turned it on, or off, while it was being read.
         let hides = hides || self.ivars().settings.borrow().hide_secrets;
         let secret = if hides { secret_in(capture, kind) } else { None };
@@ -1550,6 +1633,38 @@ impl App {
         status.as_ref().and_then(|s| s.button(self.mtm())).and_then(|b| b.window()).map(|w| w.frame())
     }
 
+    pub fn come_back(&self, at_login: bool) {
+        self.come_back_with(at_login, || {
+            let v = self.ivars();
+            if v.live {
+                let behind = v.behind.borrow().clone();
+                share::give_back(self.mtm(), behind.as_deref());
+            }
+        });
+    }
+
+    pub(crate) fn come_back_with(&self, at_login: bool, give_back: impl FnOnce()) {
+        if at_login {
+            return;
+        }
+        // A question of ours is waiting for an answer: it comes first, with the keyboard.
+        if NSApplication::sharedApplication(self.mtm()).modalWindow().is_some() {
+            return;
+        }
+        let v = self.ivars();
+        let asking = v.editors.borrow().iter().rev().find(|e| !e.is_closed() && e.is_asking()).cloned();
+        if let Some(editor) = asking {
+            return editor.show();
+        }
+        if self.shortcut_refused() {
+            return self.show_settings(Some(tr().general));
+        }
+        if !v.editors.borrow().iter().any(|e| !e.is_closed()) && v.prefs.borrow().is_none() {
+            give_back();
+        }
+        self.open_panel(false);
+    }
+
     pub fn open_panel(&self, from_icon: bool) {
         // Whoever has seen it does not need the welcome any more.
         self.ivars().welcoming.set(None);
@@ -1675,6 +1790,23 @@ impl App {
         self.put(&reps, self.gives(shift), &[id], paste)
     }
 
+    /// Once the pasteboard has its own copy, take the clip out of the history for good.
+    pub fn use_and_delete(&self, id: i64, paste: bool) -> bool {
+        let clip = check("cannot read a clip", self.store().clip(id)).flatten();
+        if clip.is_none_or(|c| c.pinned) || self.deleted().contains(&id) || !self.use_clip(id, false, paste) {
+            return false;
+        }
+        let v = self.ivars();
+        if v.notified.get() == Some(id) {
+            self.end_notification();
+        }
+        v.to_erase.borrow_mut().insert(id);
+        if self.is_pasting() {
+            self.reap_after_paste();
+        }
+        true
+    }
+
     /// The same for several clips, as a single copy. False also when they do not go
     /// together. They are not a new clip, as the one of `use_clip` is
     /// not: all of them move to the top. Together they never have a format.
@@ -1682,11 +1814,15 @@ impl App {
         if let [id] = ids {
             return self.use_clip(*id, shift, paste);
         }
+        self.use_joined(ids, Separator::NewLine, paste)
+    }
+
+    pub fn use_joined(&self, ids: &[i64], by: Separator, paste: bool) -> bool {
         if self.is_pasting() {
             return false;
         }
         self.ivars().chosen_in.set(self.in_front());
-        let Some(reps) = self.together(ids) else { return false };
+        let Some(reps) = self.together(ids, by) else { return false };
         if !self.put(&reps, Give::Whole, ids, paste) {
             return false;
         }
@@ -1713,7 +1849,7 @@ impl App {
         true
     }
 
-    fn any_hidden(&self, ids: &[i64]) -> bool {
+    pub fn any_hidden(&self, ids: &[i64]) -> bool {
         ids.iter().any(|id| check("cannot read a clip", self.store().is_hidden(*id)).unwrap_or(true))
     }
 
@@ -1974,23 +2110,65 @@ impl App {
     /// in the history.
     pub fn add_text(&self, name: &str, text: &str) -> bool {
         let Some((capture, kind)) = self.changed(None, text) else { return false };
-        let stored = self.ivars().store.borrow_mut().insert_pinned(&capture, kind, name, system::now());
-        let Some(stored) = check("cannot store a clip", stored) else { return false };
+        self.keep_text(name, &capture, kind).is_some()
+    }
+
+    fn keep_text(&self, name: &str, capture: &Capture, kind: Kind) -> Option<i64> {
+        let stored = self.ivars().store.borrow_mut().insert_pinned(capture, kind, name, system::now());
+        let stored = check("cannot store a clip", stored)?;
         self.not_deleted(stored.id);
         voice::say(|| tr().did_save_and_pin.into());
         self.signal(stored.id, true);
         self.with_panel(Panel::reload);
+        Some(stored.id)
+    }
+
+    pub fn can_join_text(&self, ids: &[i64]) -> bool {
+        if ids.len() < 2 {
+            return false;
+        }
+        let deleted = self.deleted();
+        let sum = self.sum(ids);
+        sum.texts == ids.len()
+            && sum.bytes <= pasteboard::MAX_BYTES as u64
+            && !ids.iter().any(|id| deleted.contains(id))
+    }
+
+    pub fn save_joined(&self, ids: &[i64]) -> bool {
+        if !self.can_join_text(ids) || self.any_hidden(ids) {
+            self.not_done(tr().text_not_saved);
+            return false;
+        }
+        let saved = self.joined_text(ids, Separator::NewLine).and_then(|text| self.changed(None, &text));
+        let Some((capture, kind)) = saved else {
+            self.not_done(tr().text_not_saved);
+            return false;
+        };
+        if self.taken_now().hides && secret_in(&capture, kind).is_some() {
+            self.not_done(tr().joined_has_key);
+            return false;
+        }
+        let Some(id) = self.keep_text("", &capture, kind) else {
+            self.not_done(tr().text_not_saved);
+            return false;
+        };
+        self.with_panel(|p| p.bring_back(&[id]));
         true
     }
 
     /// Puts the text inside an image on the pasteboard. It does not become a clip: the
     /// image, which goes to the top, is found by it. False if it could not.
     pub fn copy_image_text(&self, id: i64) -> bool {
+        let Some(text) = check("cannot read a clip", self.store().image_text(id)).flatten() else { return false };
+        self.copy_from(id, text)
+    }
+
+    /// Copy another form of a clip, keeping just the original in the history.
+    pub fn copy_from(&self, id: i64, text: String) -> bool {
         let v = self.ivars();
         if self.is_pasting() {
             return false;
         }
-        let Some(text) = check("cannot read a clip", v.store.borrow().image_text(id)).flatten() else { return false };
         let text = Representation { item: 0, uti: uti::TEXT.into(), data: text.into_bytes() };
         if !self.write(&[text], Give::Text, false) {
             self.refused();
@@ -2029,14 +2207,11 @@ impl App {
 
     /// What several clips are as a single copy, in this order: one text, or many files.
     /// Nothing when they do not go together.
-    pub fn together(&self, ids: &[i64]) -> Option<Vec<Representation>> {
+    pub fn together(&self, ids: &[i64], by: Separator) -> Option<Vec<Representation>> {
         match self.sum(ids).together(pasteboard::MAX_BYTES as u64) {
             Together::Text => {
-                let mut all = String::new();
-                for id in ids {
-                    several::add_text(&mut all, &self.plain_text(*id)?);
-                }
-                Some(vec![Representation { item: 0, uti: uti::TEXT.into(), data: all.into_bytes() }])
+                let text = self.joined_text(ids, by)?;
+                Some(vec![Representation { item: 0, uti: uti::TEXT.into(), data: text.into_bytes() }])
             }
             Together::Files => {
                 let (mut all, mut pictures) = (Vec::new(), 0);
@@ -2059,6 +2234,10 @@ impl App {
             }
             Together::Mixed | Together::TooLarge => None,
         }
+    }
+
+    fn joined_text(&self, ids: &[i64], by: Separator) -> Option<String> {
+        several::join_texts(ids.iter().map(|id| self.plain_text(*id)), by, pasteboard::MAX_BYTES)
     }
 
     fn plain_text(&self, id: i64) -> Option<String> {
@@ -2106,7 +2285,7 @@ impl App {
         }
         v.pastes.set(v.pastes.get() + 1);
         // The paste comes first.
-        v.erase_after.set(v.erase_after.get().max(Instant::now() + Duration::from_secs_f64(PASTED_AFTER)));
+        v.erase_after.set(Instant::now() + Duration::from_secs_f64(PASTED_AFTER));
         v.pasting.set(Some(count));
         // The app behind needs a moment to get the keyboard back. Also while macOS waits to
         // quit.
@@ -2115,16 +2294,17 @@ impl App {
             let modes = NSArray::from_slice(&[NSRunLoopCommonModes]);
             self.performSelector_withObject_afterDelay_inModes(sel!(pressPaste:), None, 0.06, &modes);
         }
-        if !v.live {
-            return;
-        }
         if !self.deleted().is_empty() {
-            // Erasing many clips takes longer than that, and the paste comes first.
-            // SAFETY: as above, and it cancels only a request made by this object.
-            unsafe {
-                NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self, sel!(reap:), None);
-                self.performSelector_withObject_afterDelay(sel!(reap:), None, PASTED_AFTER);
-            }
+            self.reap_after_paste();
+        }
+    }
+
+    fn reap_after_paste(&self) {
+        // Erasing many clips takes longer than that, and the paste comes first.
+        // SAFETY: the selector takes one object, and only this object's request is cancelled.
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(self, sel!(reap:), None);
+            self.performSelector_withObject_afterDelay(sel!(reap:), None, PASTED_AFTER);
         }
     }
 
@@ -2137,12 +2317,50 @@ impl App {
         }
     }
 
-    /// Takes clips out of the list. They are erased once the panel has closed, and until
-    /// then they can come back.
-    pub fn delete(&self, ids: &[i64]) {
+    fn forget_notification(&self, ids: &[i64]) {
         if self.ivars().notified.get().is_some_and(|id| ids.contains(&id)) {
             self.end_notification();
         }
+    }
+
+    /// The number in the question is a snapshot. Later arrivals cannot join it.
+    pub fn ask_deletion(&self, mut chosen: Vec<Candidate>, question: impl FnOnce(usize) -> Option<Retained<NSAlert>>) {
+        let deleted = self.deleted();
+        chosen.retain(|c| !deleted.contains(&c.id));
+        let Some(alert) = question(chosen.len()) else { return };
+        if chosen.is_empty() {
+            return self.alert(&alert);
+        }
+        let yes = if self.live() {
+            in_front_while(self.mtm(), || alert.runModal()) == NSAlertFirstButtonReturn
+        } else {
+            #[cfg(feature = "self-test")]
+            {
+                crate::selftest::answer_deletion(&alert)
+            }
+            #[cfg(not(feature = "self-test"))]
+            {
+                false
+            }
+        };
+        if yes {
+            // A shortcut can reopen the panel during the question. A confirmed
+            // deletion must never become an action in that panel's undo list.
+            self.close_panel();
+            self.finish_deleting();
+            let ids = self.store().unchanged(&chosen);
+            match ids {
+                Ok(ids) if !ids.is_empty() => self.delete(&ids),
+                Ok(_) => {}
+                Err(e) => self.alert(&not_cleared(self.mtm(), &e.to_string())),
+            }
+        }
+    }
+
+    /// Takes clips out of the list. They are erased once the panel has closed, and until
+    /// then they can come back.
+    pub fn delete(&self, ids: &[i64]) {
+        self.forget_notification(ids);
         if self.with_panel(|_| ()).is_none() {
             // Nowhere to undo it from.
             self.ivars().to_erase.borrow_mut().extend(ids);
@@ -2189,6 +2407,10 @@ impl App {
     /// One step at least. Returns whether there is more. What cannot be erased stays out of
     /// the list, and it tries again later: with the next panel that closes, or after a while.
     fn erase_for(&self, longest: Duration) -> bool {
+        // Reopening the panel can finish pending deletions before the automatic paste.
+        if self.is_pasting() {
+            return false;
+        }
         let v = self.ivars();
         let start = Instant::now();
         loop {
@@ -2197,7 +2419,7 @@ impl App {
             if deleting {
                 self.set_trouble(Trouble::Erasing, more.is_none());
                 if more.is_none() {
-                    v.erase_after.set(Instant::now() + ERASE_AGAIN_AFTER);
+                    v.retry_after.set(Instant::now() + ERASE_AGAIN_AFTER);
                 }
             }
             if more != Some(true) || start.elapsed() >= longest {
@@ -2225,6 +2447,12 @@ impl App {
         check("cannot forget the hidden clips", v.store.borrow().let_go(&ids));
         let gone = check("cannot delete a clip", v.store.borrow().erase_some(&ids))?;
         v.to_erase.borrow_mut().retain(|id| !ids[..gone].contains(id));
+        // The settings say how much is in use, and may be open.
+        if gone == ids.len()
+            && let Some(p) = v.prefs.borrow().as_ref()
+        {
+            p.refresh();
+        }
         let gone: HashSet<String> = ids[..gone].iter().map(i64::to_string).collect();
         self.remove_dragged(|f| gone.contains(&*f.file_name().to_string_lossy()));
         Some(gone.len() < ids.len() || v.store.borrow().is_clearing() || v.purging.get())
@@ -2247,7 +2475,8 @@ impl App {
     pub fn erase_if_due(&self, now: Instant) {
         let v = self.ivars();
         let busy = !v.to_erase.borrow().is_empty() || v.store.borrow().is_clearing() || v.purging.get();
-        if busy && now >= v.erase_after.get() {
+        let retry = v.troubles.has(Trouble::Erasing) && now < v.retry_after.get();
+        if busy && !retry && now >= v.erase_after.get() {
             self.erase();
         }
     }
@@ -2262,7 +2491,7 @@ impl App {
     pub fn deleted(&self) -> HashSet<i64> {
         let undo = self.ivars().undo.borrow();
         let deleted = undo.iter().flat_map(|u| match u {
-            Undo::Deleted(ids) | Undo::Ignored { hidden: ids, .. } => &ids[..],
+            Undo::Deleted(ids) | Undo::Ignored { gone: ids, .. } => &ids[..],
             Undo::Pinned(_) => &[],
         });
         deleted.chain(self.ivars().to_erase.borrow().iter()).copied().collect()
@@ -2272,7 +2501,7 @@ impl App {
     fn show_undo(&self) {
         let said = self.ivars().undo.borrow().last().map(Undo::said);
         if let Some(said) = said {
-            self.with_panel(|p| p.show_notice(&said, (tr().undo, sel!(undoLast:))));
+            self.with_panel(|p| p.show_notice(said));
         }
     }
 
@@ -2299,11 +2528,11 @@ impl App {
         match last {
             Undo::Deleted(ids) => bring_back(&ids, tr().did_restore),
             Undo::Pinned(ids) => bring_back(&ids, tr().did_unpin),
-            Undo::Ignored { id, name, hidden } => {
+            Undo::Ignored { id, name, gone } => {
                 let mut s = self.settings();
                 s.ignored_apps.retain(|a| *a != id);
                 self.apply(s);
-                if !hidden.is_empty() {
+                if !gone.is_empty() {
                     self.with_panel(Panel::reload);
                 }
                 voice::say(|| format!("{}, {name}", tr().did_restore));
@@ -2314,13 +2543,13 @@ impl App {
     }
 
     /// Copied again or changed, a clip is not to be erased any more.
-    fn not_deleted(&self, id: i64) {
+    pub fn not_deleted(&self, id: i64) {
         self.ivars().to_erase.borrow_mut().remove(&id);
         let mut undo = self.ivars().undo.borrow_mut();
         undo.retain_mut(|u| {
             let (ids, ends) = match u {
                 Undo::Deleted(ids) => (ids, true),
-                Undo::Ignored { hidden, .. } => (hidden, false),
+                Undo::Ignored { gone, .. } => (gone, false),
                 Undo::Pinned(_) => return true,
             };
             ids.retain(|i| *i != id);
@@ -2331,7 +2560,8 @@ impl App {
         drop(undo);
         self.collection_changed();
         self.with_panel(|p| p.correct_notice(last));
-        if self.ivars().to_erase.borrow().is_empty() {
+        let v = self.ivars();
+        if v.troubles.has(Trouble::Erasing) && v.to_erase.borrow().is_empty() && !v.store.borrow().is_clearing() {
             self.set_trouble(Trouble::Erasing, false);
         }
     }
@@ -2492,23 +2722,36 @@ impl App {
     }
 
     /// The same from the panel, where nothing else would show it and it can be undone.
-    pub fn never_save_from(&self, id: &str, name: &str) {
+    pub fn never_save_from(&self, id: &str, name: &str, past: bool) {
         if self.ignores(id) {
             return;
         }
+        let clips = self.store().hidden_from(id).and_then(|mut hidden| {
+            if past {
+                hidden.extend(self.store().last_from(id)?.into_iter().map(|c| c.id));
+            }
+            Ok(hidden)
+        });
+        let Some(mut gone) = check("cannot read the clips of an app", clips) else {
+            return self.not_done(tr().change_not_saved);
+        };
+        let deleted = self.deleted();
+        gone.retain(|i| !deleted.contains(i));
         self.ignore_app(id);
-        let hidden = check("cannot read the hidden clips", self.store().hidden_from(id)).unwrap_or_default();
-        let gone = !hidden.is_empty();
-        self.ivars().undo.borrow_mut().push(Undo::Ignored { id: id.into(), name: name.into(), hidden });
-        if gone {
+        self.forget_notification(&gone);
+        let changed = !gone.is_empty();
+        let action = Undo::Ignored { id: id.into(), name: name.into(), gone };
+        voice::say(|| format!("{}. {}", action.said().text, tr().undo_hint));
+        self.ivars().undo.borrow_mut().push(action);
+        self.collection_changed();
+        if changed {
             self.with_panel(|p| p.change(Change::Done));
         }
         self.show_undo();
-        voice::say(|| format!("{}. {}", (tr().did_ignore)(name), tr().undo_hint));
     }
 
     pub fn ignores(&self, id: &str) -> bool {
-        self.ivars().settings.borrow().ignored_apps.iter().any(|a| a == id)
+        !self.ivars().settings.borrow().lets_in(Some(id), false)
     }
 
     /// Opens the page a clip came from, or the link itself.
@@ -3276,6 +3519,12 @@ impl App {
             let pause = self.add_item(&menu, tr().pause, "pause.circle", sel!(pause:));
             pause.setSubmenu(Some(&self.pause_menu()));
         }
+        let last = self.add_item(&menu, tr().delete_last, "clock.arrow.circlepath", sel!(deleteLast:));
+        let times = NSMenu::new(self.mtm());
+        for n in LAST_MINUTES {
+            self.add_item(&times, &(tr().minutes)(n), "", sel!(deleteLast:)).setTag(n as isize);
+        }
+        last.setSubmenu(Some(&times));
         self.add_item(&menu, tr().clear_history, "trash", sel!(clearHistory:));
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         self.add_app_items(&menu);
@@ -3441,6 +3690,7 @@ impl App {
     #[cfg(feature = "self-test")]
     pub fn set_erase_due(&self) {
         self.ivars().erase_after.set(Instant::now());
+        self.ivars().retry_after.set(Instant::now());
     }
 
     #[cfg(feature = "self-test")]
@@ -3525,8 +3775,14 @@ pub fn several_clips(done: &str, count: usize) -> String {
 /// Shows a window. The self-tests keep theirs out of the way, unless asked not to.
 pub fn present(window: &NSWindow, take_keyboard: bool) {
     #[cfg(feature = "self-test")]
-    if crate::selftest::hide(window) {
-        return;
+    {
+        // Also when the windows of the test can be seen.
+        if take_keyboard {
+            crate::selftest::KEYBOARD_REQUEST.set(window.windowNumber());
+        }
+        if crate::selftest::hide(window) {
+            return;
+        }
     }
     if take_keyboard {
         window.makeKeyAndOrderFront(None);
@@ -3606,6 +3862,19 @@ pub fn settings_alert(mtm: MainThreadMarker) -> Retained<NSAlert> {
 
 pub fn not_cleared(mtm: MainThreadMarker, why: &str) -> Retained<NSAlert> {
     alert(mtm, tr().not_cleared, tr().not_cleared_detail, Some(why))
+}
+
+const LAST_MINUTES: [i64; 3] = [5, 15, 60];
+
+pub fn last_question(mtm: MainThreadMarker, minutes: i64, count: usize) -> Retained<NSAlert> {
+    let t = tr();
+    if count == 0 {
+        return alert(mtm, &(t.nothing_lately)(minutes), "", None);
+    }
+    let detail = format!("{}. {}", (t.found)(count as u64), t.clear_detail);
+    let alert = alert(mtm, &(t.last_question)(minutes), &detail, None);
+    add_answers(&alert, t.delete, t.cancel, true);
+    alert
 }
 
 pub fn clear_question(mtm: MainThreadMarker) -> Retained<NSAlert> {

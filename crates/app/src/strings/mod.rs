@@ -122,11 +122,26 @@ pub struct Strings {
     pub copy: &'static str,
     pub copy_plain: &'static str,
     pub copy_formatted: &'static str,
+    pub paste_joined: &'static str,
+    pub copy_joined: &'static str,
+    pub space: &'static str,
+    pub comma: &'static str,
+    pub tab: &'static str,
+    pub empty_line: &'static str,
+    pub save_joined: &'static str,
+    pub joined_has_key: &'static str,
+    pub paste_and_delete: &'static str,
+    pub copy_and_delete: &'static str,
     pub rename: &'static str,
+    pub show_in_history: &'static str,
     pub copy_text: &'static str,
+    pub copy_color: &'static str,
     pub save_image: &'static str,
     pub share: &'static str,
     pub never_save_from: fn(&str) -> String,
+    pub never_and_delete: fn(&str) -> String,
+    pub past_question: &'static str,
+    pub past_detail: fn(&str, &str) -> String,
     pub delete: &'static str,
 
     pub edit: &'static str,
@@ -145,6 +160,9 @@ pub struct Strings {
 
     pub stop_one_by_one: &'static str,
     pub open_history: &'static str,
+    pub delete_last: &'static str,
+    pub last_question: fn(i64) -> String,
+    pub nothing_lately: fn(i64) -> String,
     pub clear_history: &'static str,
     pub about_copylatch: &'static str,
     pub open_settings: &'static str,
@@ -601,6 +619,51 @@ mod tests {
             assert!(list.contains(&format!("<string>{}</string>", l.code())), "{l:?}");
         }
         assert_eq!(list.matches("<string>").count(), Language::ALL.len());
+    }
+
+    #[test]
+    fn translations_keep_numbers_and_shortcut_symbols_in_promises() {
+        let marks = include_str!("en.rs").lines().map(str::trim).collect::<Vec<_>>();
+        let mut fields = marks
+            .windows(2)
+            .filter_map(|pair| {
+                let (field, value) = pair[1].split_once(':')?;
+                (pair[0] == "// Promise." && value.trim_start().starts_with('"')).then_some(field)
+            })
+            .collect::<Vec<_>>();
+        fields.sort_unstable();
+        let signs = |text: &str| {
+            let mut signs = text
+                .split(|c: char| !c.is_ascii_digit())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>();
+            signs.extend(text.chars().filter(|c| "⇧⌘⌫⌥".contains(*c)).map(|c| c.to_string()));
+            signs.sort_unstable();
+            signs
+        };
+        macro_rules! promises {
+            ($($field:ident),+ $(,)?) => {{
+                let mut expected = [$(stringify!($field)),+];
+                expected.sort_unstable();
+                assert_eq!(fields, expected, "the marked plain strings must all be checked");
+                for language in Language::ALL {
+                    $(assert_eq!(signs(language.strings().$field), signs(Language::English.strings().$field),
+                        "{language:?}: {}", stringify!($field));)+
+                }
+            }};
+        }
+        promises!(
+            allow_note,
+            clear_detail,
+            confidential_note,
+            delete_history,
+            hide_secrets_note,
+            import_question,
+            limits_note,
+            read_images_note,
+            uninstall_detail,
+        );
     }
 
     #[test]

@@ -1,0 +1,30 @@
+name: Language
+description: Suggest a language or help check a translation
+body:
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: Include the region or script if it matters.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What would you like to do
+      options:
+        - Correct an existing translation
+        - Add a language
+    validations:
+      required: true
+  - type: checkboxes
+    attributes:
+      label: How you can help
+      options:
+        - label: This is my language.
+        - label: I can check a new version now and then.
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: For a correction, include the current wording, the version and your suggested wording.

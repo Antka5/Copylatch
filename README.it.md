@@ -17,7 +17,7 @@ Premi ⇧⌘C, trova quello che hai copiato, incollalo.
 - **Incolla uno alla volta.** Scegli più elementi e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare all'elenco.
 - **Non chiede permessi**, a meno che tu non voglia farle premere ⌘V al posto tuo.
 - **Privata.** Nessun account, nessuna statistica. Le password restano fuori quando l'app o il browser permettono a Copylatch di riconoscerle, [e non succede sempre](#privacy). La cronologia non è cifrata.
-- **Nativa.** Rust e AppKit, nessuna pagina web al suo interno. Dieci lingue, e VoiceOver.
+- **Nativa.** Rust e AppKit, nessuna pagina web al suo interno. Dieci lingue, e VoiceOver. [Aiuta con una lingua](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
 
 > [!NOTE]
 > **La prima volta che la apri, macOS blocca Copylatch**, perché non è autenticata da Apple. Serve un abbonamento a pagamento, che questo progetto gratuito non ha. [Come aprirla](#installazione).
@@ -70,6 +70,8 @@ Se invece trascini tu Copylatch nel Cestino, restano entrambe in `~/Library/Appl
 ## Privacy
 
 Copylatch non invia da nessuna parte quello che copi, a meno che non sia tu a condividerlo, e anche il testo nelle immagini viene letto sul tuo Mac. L'unico collegamento che Copylatch fa è a GitHub, una volta al giorno, per cercare una nuova versione: non invia nulla su di te o su ciò che copi, e si può disattivare nelle impostazioni. I contenuti che un'app segna come riservati, come fanno i gestori di password, non vengono letti né salvati.
+
+Copylatch lascia fuori le copie che Firefox segnala come private. In Safari e Chrome lascia fuori le copie dalle finestre private quando macOS le segnala. Il pulsante Copia di una pagina in Safari può salvare il testo nella cronologia.
 
 Le estensioni dei gestori di password non possono segnare quello che copiano. In Chrome e nei browser simili, Copylatch lascia fuori quello che secondo il browser è stato copiato nella finestra dell'estensione di 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, KeePassXC o Enpass. **Una password copiata da un'estensione in Safari o Firefox, o da quello che un'estensione mostra dentro una pagina, viene salvata come qualsiasi testo**: copiala dall'app del gestore di password, oppure metti in pausa Copylatch per la prossima copia.
 

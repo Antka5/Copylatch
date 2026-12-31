@@ -132,6 +132,17 @@ pub struct Inserted {
     pub new: bool,
 }
 
+/// An unpinned clip as it was when a deletion was offered. Two copies can have
+/// the same time, and an older one that arrived late only changes the count. A text that
+/// was edited, or a hidden one that was kept, has only another fingerprint.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub id: i64,
+    last_at: i64,
+    copies: i64,
+    print: Vec<u8>,
+}
+
 /// The little the list needs to know about every clip.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
@@ -497,6 +508,47 @@ impl Store {
         self.noting(r)
     }
 
+    /// Ordinary clips whose most recent copy came from this app.
+    pub fn last_from(&self, app: &str) -> Result<Vec<Candidate>> {
+        self.candidates("app_id = ?1 AND id NOT IN (SELECT clip FROM held)", [app])
+    }
+
+    /// Unpinned clips copied or used in this interval, including both ends.
+    pub fn lately(&self, from: i64, to: i64) -> Result<Vec<Candidate>> {
+        self.candidates("last_at BETWEEN ?1 AND ?2", [from, to])
+    }
+
+    fn candidates(&self, condition: &str, values: impl rusqlite::Params) -> Result<Vec<Candidate>> {
+        let sql = format!(
+            "SELECT id, last_at, copies, fingerprint FROM clips WHERE pin IS NULL AND {} AND {condition}",
+            self.there("clips")
+        );
+        self.db
+            .prepare(&sql)?
+            .query_map(values, |r| {
+                Ok(Candidate { id: r.get(0)?, last_at: r.get(1)?, copies: r.get(2)?, print: r.get(3)? })
+            })?
+            .collect()
+    }
+
+    /// What nobody has pinned, copied, used, edited or kept while the question was open.
+    pub fn unchanged(&self, chosen: &[Candidate]) -> Result<Vec<i64>> {
+        let sql = format!(
+            "SELECT EXISTS(SELECT 1 FROM clips WHERE id = ?1 AND last_at = ?2 AND copies = ?3 AND fingerprint = ?4
+             AND pin IS NULL AND {})",
+            self.there("clips")
+        );
+        let tx = self.db.unchecked_transaction()?;
+        let mut read = tx.prepare(&sql)?;
+        let mut ids = Vec::new();
+        for c in chosen {
+            if read.query_row(params![c.id, c.last_at, c.copies, c.print], |r| r.get(0))? {
+                ids.push(c.id);
+            }
+        }
+        Ok(ids)
+    }
+
     pub fn clip(&self, id: i64) -> Result<Option<Clip>> {
         match self.read_clip(id) {
             // Only a damaged list can still have one that is not there.
@@ -775,7 +827,7 @@ impl Store {
         let there = self.there("clips");
         if pinned {
             self.reveal(id)?;
-            return pin(&self.db, id, &there);
+            return pin(&self.db, id, &there).map(drop);
         }
         self.db.execute(&format!("UPDATE clips SET pin = NULL WHERE id = ?1 AND {there}"), [id]).map(drop)
     }
@@ -1110,9 +1162,9 @@ pub(crate) fn add(
 }
 
 /// Pins a clip after the others, if it is `there`. One that is pinned already stays in its place.
-pub(crate) fn pin(db: &Connection, id: i64, there: &str) -> Result<()> {
+pub(crate) fn pin(db: &Connection, id: i64, there: &str) -> Result<bool> {
     let sql = "UPDATE clips SET pin = (SELECT COALESCE(MAX(pin), 0) + 1 FROM clips) WHERE id = ?1 AND pin IS NULL";
-    db.execute(&format!("{sql} AND {there}"), [id]).map(drop)
+    db.execute(&format!("{sql} AND {there}"), [id]).map(|rows| rows != 0)
 }
 
 /// Gives a name to a clip that is `there`, or takes it away with an empty one.

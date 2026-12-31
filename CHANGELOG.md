@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.0
+
+- Export the whole history to a file and import it on this Mac or another one.
+- Paste a text one line at a time: choose it and press ⌥↩, then each ⌘V gives the next line.
+- Find email addresses, colors and phone numbers with the button at the end of the search, or find a picture by the web address in its QR code.
+- Join several texts with a space, a comma, a tab or an empty line, or save them as one pinned clip.
+- Delete the last 5, 15 or 60 minutes, or all that an app has copied.
+- Fixed: in two rare cases, a key in the address of a copied link was saved in the history even with key hiding on.
+
+### Details
+
+- **History File** is in the settings, under History. The file is not encrypted. An import adds clips and never replaces those you have. Of copied files, it only knows where they are.
+- A key in an address was saved when the words of the link were already in the history as a text and the copy had more than 64 KB of formatting, or when those words were another key that you had kept. Since 0.7.0, a link like that can still be in your history: delete it if you find one.
+- ⌘L shows a clip you have found in its place in the whole history, between those copied before and after it.
+- **Copy Color As** gives a color as hexadecimal, RGB or HSL.
+- **Copy Link**, in the menu and in the preview, copies the address of a QR code. Nothing opens it. Pictures already read are not read again.
+- **Paste and Delete** pastes a clip and takes it out of the history at once.
+- You can also type `type:email`, `type:color` or `type:phone` in the search.
+- When another app stops pasting one by one, the icon shows it and you can go on from the menu.
+- After a very large copy, all the memory it took goes back to macOS.
+
 ## 0.10.1
 
 - Copies from private windows stay out, when the browser and macOS say so.

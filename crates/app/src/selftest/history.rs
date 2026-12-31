@@ -1747,22 +1747,36 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     app().clear();
     app().finish_erasing();
 
-    for case in ["pending", "erased", "undo", "expired", "markup", "plain"] {
-        let card = "4539 1488 0343 6467";
-        let secret = copylatch_core::secrets::find(card).unwrap();
-        let mut reps = vec![rep(
-            0,
-            uti::TEXT,
-            if matches!(case, "markup" | "plain") { b"label".to_vec() } else { card.as_bytes().to_vec() },
-        )];
-        if matches!(case, "markup" | "plain") {
-            reps.push(rep(0, uti::HTML, format!("<b>{card}</b>{}", " ".repeat(65000)).into_bytes()));
-        }
-        let (c, k) = Capture { reps: reps.clone(), ..Default::default() }.normalize().unwrap();
-        if case == "plain" {
-            reps.truncate(1);
-        }
-        let id = put(reps, now);
+    let card = "4539 1488 0343 6467";
+    let secret = copylatch_core::secrets::find(card).unwrap();
+    let number = || vec![rep(0, uti::TEXT, card.into())];
+    let label = |item| rep(item, uti::TEXT, b"label".to_vec());
+    let rich = |item| rep(item, uti::HTML, format!("<b>{card}</b>{}", " ".repeat(65000)).into_bytes());
+    // The first item has nothing that we keep, so the clip begins from the second.
+    let second = |end: &str| {
+        let address = format!("https://example.org/{end}").into_bytes();
+        vec![rep(0, "com.example.other", b"x".to_vec()), label(1), rep(1, uti::URL, address)]
+    };
+    let with_rich = |mut reps: Vec<Representation>| {
+        reps.push(rich(1));
+        reps
+    };
+    // What is in the file, what was hidden and deleted, and whether the first may come in.
+    for (case, saved, hidden, allowed) in [
+        ("pending", number(), number(), false),
+        ("erased", number(), number(), false),
+        ("undo", number(), number(), true),
+        ("expired", number(), number(), true),
+        ("markup", vec![label(0), rich(0)], vec![label(0), rich(0)], false),
+        ("plain", vec![label(0)], vec![label(0), rich(0)], false),
+        ("second item", second(key), second(key), false),
+        ("second item, large", with_rich(second(key)), with_rich(second(key)), false),
+        ("second item, plain", vec![label(1)], with_rich(second(key)), false),
+        ("another address", second("other"), second(key), true),
+        ("another address, large", with_rich(second("other")), with_rich(second(key)), true),
+    ] {
+        let (c, k) = Capture { reps: hidden, ..Default::default() }.normalize().unwrap();
+        let id = put(saved, now);
         app().store().set_pinned(id, true).unwrap();
         save();
         check!("saved a pinned twin", app().exports().finish());
@@ -1785,7 +1799,6 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
             }
         }
         STEPS.store(u32::MAX, Relaxed);
-        let allowed = matches!(case, "undo" | "expired");
         let done = if allowed { said(&(t.imported)(1)) } else { said(t.nothing_new) };
         app().close_panel();
         app().finish_erasing();

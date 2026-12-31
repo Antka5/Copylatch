@@ -162,11 +162,14 @@ impl Capture {
     }
 
     /// The same for a hidden clip when the text does not say what is hidden, such as a key in
-    /// the address of a link: everything that was copied counts, and in which item it was.
+    /// the address of a link: everything that was copied counts, and with what else it was in
+    /// an item. Items count from 0, as in a history file, also when nothing was kept of one.
     pub(crate) fn whole_fingerprint(&self) -> [u8; 32] {
         let mut h = Sha256::new();
+        let (mut item, mut last) = (0, None);
         for r in &self.reps {
-            h.update(format!("{}\0{}\0{}\0", r.item, r.uti, r.data.len()));
+            item += u32::from(last.replace(r.item).is_some_and(|l| l != r.item));
+            h.update(format!("{item}\0{}\0{}\0", r.uti, r.data.len()));
             h.update(&r.data);
         }
         h.finalize().into()

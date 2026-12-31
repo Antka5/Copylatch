@@ -457,6 +457,31 @@ fn several_texts_are_shown_together() {
 }
 
 #[test]
+fn line_pasting_reads_plain_text_from_all_items_or_none() {
+    let mut store = Store::in_memory().unwrap();
+    let mut add = |parts: &[(u32, &str, &[u8])]| {
+        let reps = parts
+            .iter()
+            .map(|&(item, uti, data)| Representation { item, uti: uti.into(), data: data.into() })
+            .collect();
+        store.insert(&Capture { reps, ..Capture::default() }, Kind::Text, None, 1).unwrap().id
+    };
+    let complete = add(&[(0, uti::TEXT, b"uno"), (0, uti::HTML, b"<b>ignored</b>"), (1, uti::TEXT, b"due\ntre")]);
+    let no_plain = add(&[(0, uti::TEXT, b"uno"), (1, uti::HTML, b"<b>due</b>")]);
+    let malformed = add(&[(0, uti::TEXT, b"uno"), (1, uti::TEXT, b"\xffdue")]);
+    assert_eq!(store.plain_text_of(complete).unwrap().as_deref(), Some("uno\ndue\ntre"));
+    assert_eq!(store.plain_text_of(no_plain).unwrap(), None);
+    assert_eq!(store.plain_text_of(malformed).unwrap(), None);
+
+    let key = "ghp_0123456789abcdefghijABCDEFGHIJ012345";
+    let (capture, kind) = clip(uti::TEXT, key.as_bytes(), "Terminal");
+    let secret = copylatch_core::secrets::find(key).unwrap();
+    let hidden = store.insert_hidden(&capture, kind, &secret, 1, 1, &[]).unwrap().id;
+    assert_eq!(store.text(hidden, 100).unwrap().as_deref(), Some(key));
+    assert_eq!(store.plain_text_of(hidden).unwrap(), None);
+}
+
+#[test]
 fn formatting_is_noticed() {
     let mut s = Store::in_memory().unwrap();
     let plain = text(&mut s, "semplice", 1);

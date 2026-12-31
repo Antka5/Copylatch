@@ -3,7 +3,7 @@
 use super::helpers::{
     answer_setting, by_hand, copy, cut, delete_all, down_row, every_kind, find, increase_contrast, keys_of, lined_up,
     painting, pause, point, press, press_in, preview, pull_row, release, resized, says, see_preview, shoot, spin,
-    unpin_all, write,
+    unpin_all, wait, write,
 };
 use super::{FAILED, MACCY, REFUSES};
 use crate::app::{app, damage_alert};
@@ -297,7 +297,10 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         for (until, in_turn) in pauses.map(|p| (p, false)).into_iter().chain([(0, true)]) {
             app().pause_until(until);
             if in_turn {
-                app().queue().start(&all, crate::pasteboard::Give::Whole);
+                app().queue().start(
+                    all.iter().copied().map(crate::queue::Entry::whole).collect(),
+                    crate::pasteboard::Give::Whole,
+                );
             }
             spin(mtm, 0.05);
             if let Some((main, _)) = app().with_panel(|p| p.windows()) {
@@ -306,6 +309,31 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             }
         }
         // And the keys, whatever they are about.
+        app().queue().stop();
+        let board = app().board();
+        let entries = vec![crate::queue::Entry::whole(id); 999];
+        assert!(app().queue().start(entries, crate::pasteboard::Give::Whole));
+        let main = app().with_panel(|p| p.windows().0).expect("the panel is open");
+        spin(mtm, 0.05);
+        check!(format!("{} fits a three-digit queue count", l.name()), {
+            app().menu_number() == "999"
+                && app().with_panel(|p| p.footer_text()).as_deref() == Some(&(tr().still_to_paste)(999))
+        });
+        look(std::slice::from_ref(&main), "queue-999");
+        let stopped = (0..4).all(|_| {
+            let count = board.changeCount();
+            app().set_pressing(0);
+            board.dataForType(ns_string!("public.utf8-plain-text")).is_some()
+                && wait(mtm, &|| board.changeCount() != count || app().queue().stuck())
+        });
+        check!(format!("{} explains the stalled queue", l.name()), {
+            stopped
+                && app().menu_number() == "999!"
+                && app().tip().contains(tr().not_moving)
+                && app().with_panel(|p| p.footer_text()).as_deref() == Some(tr().not_moving)
+        });
+        spin(mtm, 0.05);
+        look(&[main], "queue-stalled");
         app().queue().stop();
         app().collect();
         app().open_panel(false);

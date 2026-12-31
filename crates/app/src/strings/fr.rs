@@ -109,6 +109,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Ensemble, ils dépassent {size}\u{a0}: c’est trop pour une seule copie."),
     delete_clips: |n| format!("Supprimer {n} éléments"),
     one_by_one: "Coller un par un",
+    line_by_line: "Coller ligne par ligne",
+    go_to_next: "Passer au suivant",
+    not_moving: "Arrêté par une autre app\u{a0}: continuez via le menu",
 
     paste: "Coller",
     paste_plain: "Coller en texte brut",

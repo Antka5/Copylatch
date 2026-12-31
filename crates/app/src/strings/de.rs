@@ -113,6 +113,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Zusammen sind es mehr als {size}, zu viel für eine Kopie."),
     delete_clips: |n| format!("{n} Elemente löschen"),
     one_by_one: "Nacheinander einsetzen",
+    line_by_line: "Zeilenweise einsetzen",
+    go_to_next: "Zum nächsten wechseln",
+    not_moving: "Von einer anderen App angehalten: weiter im Menü",
 
     paste: "Einsetzen",
     paste_plain: "Ohne Format einsetzen",

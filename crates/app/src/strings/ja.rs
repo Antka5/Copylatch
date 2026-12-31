@@ -105,6 +105,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("合計が{size}を超えるため、一度にコピーできません。"),
     delete_clips: |n| format!("{n}項目を削除"),
     one_by_one: "順番にペースト",
+    line_by_line: "1行ずつペースト",
+    go_to_next: "次へ進む",
+    not_moving: "別のアプリにより停止中：メニューから続行",
 
     paste: "ペースト",
     paste_plain: "書式なしでペースト",

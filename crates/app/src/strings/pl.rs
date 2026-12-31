@@ -115,6 +115,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Razem zajmują ponad {size}: to za dużo na jedną kopię."),
     delete_clips: |n| format!("Usuń {n} {}", plural(n, "element", "elementy", "elementów")),
     one_by_one: "Wklejaj po kolei",
+    line_by_line: "Wklej wiersz po wierszu",
+    go_to_next: "Przejdź do następnego",
+    not_moving: "Zatrzymane przez inną aplikację: kontynuuj z menu",
 
     paste: "Wklej",
     paste_plain: "Wklej bez formatowania",

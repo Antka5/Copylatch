@@ -103,6 +103,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Juntos superan {size}: demasiado para una sola copia."),
     delete_clips: |n| format!("Eliminar {n} elementos"),
     one_by_one: "Pegar uno por uno",
+    line_by_line: "Pegar línea por línea",
+    go_to_next: "Pasar al siguiente",
+    not_moving: "Detenido por otra app: continúa desde el menú",
 
     paste: "Pegar",
     paste_plain: "Pegar sin formato",

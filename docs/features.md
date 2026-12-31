@@ -25,6 +25,7 @@
 - **Several clips at once.** Choose them with ⌘-click, ⇧-click or ⇧↑ ⇧↓, then click one of them to paste them together, in the order you chose them. Texts and links go one under the other, images and files as files copied together in Finder. The two sorts do not mix.
 - **Join text with a separator.** Select several texts or links and open their menu to join them with a space, comma, tab or empty line. **Save as One Pinned Clip** joins them with newlines and keeps the result for later.
 - **Or one by one.** Choose them and press ⌥↩: each ⌘V pastes the next one, so you can fill in a form without going back to the panel. Here texts, images and files do mix. A number next to the menu bar icon says how many are left.
+- **Paste one line at a time.** Select a text with 2 to 999 nonblank lines and up to 1 MB of plain text, then press ⌥↩ or choose **Paste Line by Line**. If **Paste into the active app** is on and permitted, the first line is pasted when you start. With ⌘⌥↩ it waits for the first ⌘V. Each ⌘V gives the next line as plain text. If `!` appears next to the count, choose **Go to the Next One** or **Stop Pasting One by One** from the icon or gear menu.
 - **Collect, then paste in order.** Choose **Collect to Paste in Order** from the menu, copy what you need in any app, then choose **Paste in Order**. Each ⌘V pastes the next one. While you collect, a number with a plus counts the copies and ⌘V still pastes the last one. You can give it a shortcut in Settings.
 - **Use a clip once.** Right-click an unpinned clip and choose **Paste and Delete** or **Copy and Delete**. It leaves the history without Undo and stays available to paste until the next copy. If you copy something else before pasting it, the clip is gone. For files, only the history entry is deleted.
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
@@ -77,7 +78,7 @@
 | ⌘-click | Choose one more clip, or take it back |
 | ⇧-click | With some chosen, add all those up to there. With none, the same as ⇧↩ |
 | ⇧↑ ⇧↓ | Choose one more clip above or below, or go back |
-| ⌥↩ | Paste the chosen clips one by one: each ⌘V gives the next. With ⇧ too, as plain text |
+| ⌥↩ | Paste the chosen clips one by one, or the lines of one text. With several clips, use ⇧ to switch between plain and formatted text |
 | ⌘C | Copy without pasting |
 | ⌘1 … ⌘9 | Choose one of the first nine clips |
 | ⇥ | Next filter |

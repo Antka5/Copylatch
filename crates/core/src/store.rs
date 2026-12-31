@@ -9,7 +9,7 @@ use crate::{
     finding,
     rescue::{Rescued, rescue},
     secrets::{Secret, Sort},
-    text,
+    text, uti,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Result, TransactionBehavior, params};
 use std::cell::{Cell, RefCell};
@@ -814,6 +814,33 @@ impl Store {
             data.truncate(e.valid_up_to());
         }
         Ok(Some(String::from_utf8_lossy(&data).into_owned()))
+    }
+
+    /// Plain text from every item, without loading its other formats.
+    pub fn plain_text_of(&self, id: i64) -> Result<Option<String>> {
+        if !self.has(id)? || self.is_hidden(id)? {
+            return Ok(None);
+        }
+        let missing: bool = self
+            .db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM reps WHERE clip = ?1 GROUP BY item HAVING sum(uti = ?2) = 0)")?
+            .query_row(params![id, uti::TEXT], |r| r.get(0))?;
+        if missing {
+            return Ok(None);
+        }
+        let mut statement =
+            self.db.prepare_cached("SELECT data FROM reps WHERE clip = ?1 AND uti = ?2 ORDER BY item, seq")?;
+        let mut rows = statement.query(params![id, uti::TEXT])?;
+        let mut text = String::new();
+        while let Some(row) = rows.next()? {
+            let data: Vec<u8> = row.get(0)?;
+            let Ok(part) = std::str::from_utf8(&data) else { return Ok(None) };
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(part);
+        }
+        Ok((!text.is_empty()).then_some(text))
     }
 
     /// How long the text is, in bytes, without reading it. Zero when there is none.

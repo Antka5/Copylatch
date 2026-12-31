@@ -107,6 +107,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Samen zijn ze groter dan {size}: te veel voor één kopie."),
     delete_clips: |n| format!("Verwijder {n} onderdelen"),
     one_by_one: "Plak een voor een",
+    line_by_line: "Plak regel voor regel",
+    go_to_next: "Ga naar de volgende",
+    not_moving: "Gestopt door een andere app: ga verder via het menu",
 
     paste: "Plak",
     paste_plain: "Plak zonder opmaak",

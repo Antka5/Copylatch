@@ -4,7 +4,7 @@ use super::helpers::{
     OtherApp, copy, find, in_maccy, look_at_board, make_maccy, origin, painting, press, press_in, resized, spin,
     titles, wait, wait_long, write, written,
 };
-use super::{ALERTS, FAILED, HELPER, IMPORTED, LATER, MACCY, REHEARSAL, maccy_history};
+use super::{ALERTS, FAILED, HELPER, IMPORTED, LATER, MACCY, REFUSES, REHEARSAL, maccy_history};
 use crate::app::app;
 use crate::maccy::End;
 use crate::strings::tr;
@@ -226,6 +226,101 @@ pub(super) fn measure_large(mtm: MainThreadMarker, board: &NSPasteboard) {
     check!("a separator that would take the joined copy over 100 MB is refused", {
         !app().use_joined(&ids, Separator::Comma, false) && board.changeCount() == before
     });
+}
+
+pub(super) fn measure_lines(mtm: MainThreadMarker, board: &NSPasteboard) {
+    app().close_panel();
+    app().apply(Settings::default());
+    app().store().clear().unwrap();
+    let insert = |reps| {
+        app().store_mut().insert(&Capture { reps, ..Capture::default() }, Kind::Text, None, system::now()).unwrap().id
+    };
+    let rep = |uti: &str, data: Vec<u8>| Representation { item: 0, uti: uti.into(), data };
+    let pad = "x".repeat(997);
+    let line = |n: usize| format!("{n:03}{pad}{}", if n == 998 { "xx" } else { "" });
+    let text = (0..999).map(line).collect::<Vec<_>>().join("\n");
+    assert_eq!(text.len(), 1_000_000);
+    let id = insert(vec![rep(uti::TEXT, text.into_bytes())]);
+    let read = || autoreleasepool(|_| board.stringForType(ns_string!("public.utf8-plain-text")).map(|s| s.to_string()));
+    let left = || app().queue().left();
+    app().store().release_memory();
+    let before = in_use();
+    assert_eq!(app().use_lines(id, false), Some(true));
+    let queued = in_use() - before;
+    check!("999 lines fit in 4 MB and count as one source clip", {
+        queued < 4.0
+            && app().queue().waiting() == [id]
+            && app().menu_number() == "999"
+            && app().tip().contains(&(tr().still_to_paste)(999))
+    });
+    let mut correct = true;
+    for n in 0..999 {
+        app().set_pressing(1);
+        let expected = line(n);
+        correct &= read().as_deref() == Some(expected.as_str());
+        if !wait(mtm, &|| left() < 999 - n) {
+            correct = false;
+            break;
+        }
+        if n == 0 || n == 899 {
+            let number = app().menu_number();
+            correct &= number.chars().count() == 3 && number.trim() == if n == 0 { "998" } else { "99" };
+        }
+    }
+    let finished = in_use() - before;
+    check!("all 999 distinct lines paste in order and the last is still available", {
+        correct && left() == 0 && read().as_deref() == Some(line(998).as_str()) && finished < 3.0
+    });
+    app().queue().stop();
+    spin(mtm, 0.1);
+
+    let mut released = Vec::new();
+    for how in ["stopping", "refusing the next line", "deleting"] {
+        assert_eq!(app().use_lines(id, false), Some(true));
+        match how {
+            "stopping" => app().queue().stop(),
+            "deleting" => app().delete(&[id]),
+            _ => {
+                REFUSES.set(1);
+                app().set_pressing(1);
+                assert_eq!(read().as_deref(), Some(line(0).as_str()));
+                assert!(wait(mtm, &|| left() == 0), "the refused promise ends the queue");
+                REFUSES.set(0);
+            }
+        }
+        spin(mtm, 0.15);
+        let added = in_use() - before;
+        released.push(added);
+        check!(format!("{how} releases the queued lines"), left() == 0 && added < 3.0);
+    }
+    println!(
+        "     line queue: {queued:.2} MB waiting, {finished:.2} MB after the last line, {released:.2?} MB after cancellation"
+    );
+
+    let id =
+        insert(vec![rep(uti::TEXT, b"plain first\nplain second".to_vec()), rep(uti::HTML, vec![b'x'; 20_000_000])]);
+    app().open_panel(false);
+    app().store().release_memory();
+    let before = in_use();
+    let offered = autoreleasepool(|_| {
+        app().with_panel(|p| {
+            p.bring_back(&[id]);
+            p.chosen_menu().itemArray().iter().any(|i| i.action() == Some(objc2::sel!(pasteLines:)))
+        }) == Some(true)
+    });
+    let menu = in_use() - before;
+    let started = app().use_lines(id, false);
+    let start = in_use() - before;
+    check!("the menu and line queue need only plain bytes beside 20 MB of HTML", {
+        offered
+            && started == Some(true)
+            && left() == 2
+            && read().as_deref() == Some("plain first")
+            && menu < 8.0
+            && start < 8.0
+    });
+    println!("     with 20 MB of HTML: {menu:.2} MB for the menu, {start:.2} MB for the queue");
+    app().queue().stop();
 }
 
 /// Reads a queue of screenshots. The work is in another process: here only the image

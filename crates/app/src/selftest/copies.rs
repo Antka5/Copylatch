@@ -1299,6 +1299,17 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
     start();
     copy(mtm, board, "Notes", &[&[(uti::TEXT, b" "), (uti::HTML, html.as_bytes())]]);
     check!("a blank text gives way to the words", plain() && !is_hidden() && !written(&token));
+    let wide: Vec<u8> = html.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    for with_text in [true, false] {
+        start();
+        let formats = [(uti::TEXT, &b"open"[..]), (uti::HTML, &wide)];
+        copy(mtm, board, "Notes", &[&formats[usize::from(!with_text)..]]);
+        let letters = token.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
+        check!(
+            format!("HTML in UTF-16, with a text {with_text}"),
+            plain() && !is_hidden() && !written(&token) && !written(std::str::from_utf8(&letters).unwrap())
+        );
+    }
     start();
     copy(
         mtm,

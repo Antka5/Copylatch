@@ -1,7 +1,7 @@
 //! Reading and writing the system pasteboard.
 
 use crate::queue::Promise;
-use copylatch_core::classify::{html_words, is_design, is_image};
+use copylatch_core::classify::{html_text, html_words, is_design, is_image};
 use copylatch_core::{Capture, Representation, uti};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -129,7 +129,7 @@ pub fn is_format(rep: &Representation) -> bool {
 /// The words of an item that came with no plain text, from its formatted one.
 pub fn unformatted(item: &[Representation]) -> Option<String> {
     let get = |kind| item.iter().find(|r| r.uti == kind).map(|r| r.data.as_slice());
-    let html = get(uti::HTML).and_then(|data| std::str::from_utf8(data).ok()).map(html_words);
+    let html = get(uti::HTML).and_then(html_text).map(|html| html_words(&html));
     html.filter(|words| !words.is_empty()).or_else(|| {
         let rtf = NSData::with_bytes(get(uti::RTF)?);
         // SAFETY: nobody asks for the attributes of the document.

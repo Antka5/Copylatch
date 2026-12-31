@@ -3,7 +3,7 @@
 //! Only in their addresses, one at a time: the rest of a page is full of tokens that look
 //! like keys and are not.
 
-use crate::classify::{html_entity, html_tag};
+use crate::classify::{html_entity, html_text};
 use crate::{Representation, secrets, uti};
 
 /// A longer format is not looked at, or a large copy would take seconds.
@@ -15,44 +15,43 @@ pub fn has_key(r: &Representation) -> bool {
         return false;
     }
     match r.uti.as_str() {
-        uti::HTML => html(&String::from_utf8_lossy(&r.data)),
+        uti::HTML => html(&html_text(&r.data).unwrap_or_else(|| String::from_utf8_lossy(&r.data))),
         uti::RTF => rtf(&r.data),
         _ => false,
     }
 }
 
+/// Every tag, also in a comment or after a mistake, as a browser reads it: a quote counts only
+/// where a value begins. One that never ends is taken for a letter, and as there is no other
+/// like it after that, nothing is read more than a few times.
 fn html(mut input: &str) -> bool {
-    while let Some((_, tail)) = input.split_once('<') {
-        let tag = &input[input.len() - tail.len() - 1..];
-        input = tail;
-        if let Some(comment) = tail.strip_prefix("!--") {
-            input = comment.split_once("-->").map_or("", |(_, rest)| rest);
+    let ends = |c: char| c.is_ascii_whitespace() || c == '>';
+    while let Some((_, tag)) = input.split_once('<') {
+        input = tag;
+        if !tag.starts_with(|c: char| c.is_ascii_alphabetic()) {
             continue;
         }
-        let Some((name, closing, rest)) = html_tag(tag) else { continue };
-        // With a quote that never ends this is the end, so no part is read twice.
-        input = rest;
-        if closing {
-            continue;
-        }
-        let mut attrs = tail[name.len()..tail.len() - rest.len()].trim_end_matches('>');
+        input = &tag[tag.find(|c| ends(c) || c == '/').unwrap_or(tag.len())..];
         loop {
-            attrs = attrs.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
-            if attrs.is_empty() {
+            input = input.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/');
+            if input.is_empty() || input.starts_with('>') {
                 break;
             }
-            let end = attrs.find(|c: char| c.is_ascii_whitespace() || c == '=' || c == '/').unwrap_or(attrs.len());
-            let attr = &attrs[..end];
-            attrs = attrs[end..].trim_ascii_start();
-            let Some(value) = attrs.strip_prefix('=') else { continue };
+            // Here a sign of equality is the first letter of a name.
+            let first = input.chars().next().map_or(0, char::len_utf8);
+            let end = input[first..].find(|c| ends(c) || c == '/' || c == '=').map_or(input.len(), |i| first + i);
+            let (name, rest) = input.split_at(end);
+            input = rest.trim_ascii_start();
+            let Some(value) = input.strip_prefix('=') else { continue };
             let value = value.trim_ascii_start();
-            let (target, next) = if let Some(q @ ('"' | '\'')) = value.chars().next() {
-                value[1..].split_once(q).unwrap_or((&value[1..], ""))
-            } else {
-                value.split_once(|c: char| c.is_ascii_whitespace()).unwrap_or((value, ""))
-            };
-            attrs = next;
-            if attr.eq_ignore_ascii_case("href") && address(target) {
+            let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+            let quoted = quote.and_then(|q| value[1..].split_once(q));
+            let (target, rest) = quoted.unwrap_or_else(|| {
+                let value = value.trim_start_matches(['"', '\'']);
+                value.split_at(value.find(ends).unwrap_or(value.len()))
+            });
+            input = rest;
+            if name.eq_ignore_ascii_case("href") && address(target) {
                 return true;
             }
         }
@@ -135,7 +134,16 @@ fn rtf(mut input: &[u8]) -> bool {
                                 skip = fallback;
                                 char::from_u32(if negative { n.wrapping_neg() } else { n } as u32).unwrap_or('?')
                             }
-                            b"fldrslt" | b"par" | b"tab" => ' ',
+                            // The words of the link begin, also if the address has no end.
+                            b"fldrslt" => {
+                                if secrets::find(&target).is_some() {
+                                    return true;
+                                }
+                                target.clear();
+                                (matched, quoted, after_switch) = (0, false, false);
+                                continue;
+                            }
+                            b"par" | b"tab" => ' ',
                             _ => continue,
                         }
                     }
@@ -193,11 +201,41 @@ mod tests {
                 &format!("<SPAN data-x='>' HREF = {q}https://a.org/{}{q}>", key.replace('_', "&#95;"))
             ));
         }
-        assert!(!hit(uti::HTML, &format!("<!-- <a href={key}> --><b data-href={key} src={key} title=' href={key}'>")));
-        assert!(!hit(uti::HTML, &"<a title='".repeat(90000)));
+        assert!(!hit(
+            uti::HTML,
+            &format!("<b data-href={key} src={key} title=' href={key}'>href={key}</b> < a href={key}>")
+        ));
+        for before in [
+            "<a title=it's",
+            "<a don't",
+            "<p class=don't>it's<a",
+            "<p title='never closed><a",
+            "<p title=\"never closed><a",
+            "<!--><a",
+            "<!-- <a",
+            "a<b && c=\"<a",
+            "<a =\"",
+            "<a/title=''/",
+            "<a <a",
+        ] {
+            assert!(hit(uti::HTML, &format!("{before} href=https://a.org/{key}>x</a>")), "{before}");
+            assert!(!hit(uti::HTML, &format!("{before} href=https://a.org/>{key}</a>")), "{before}");
+        }
+        assert!(hit(uti::HTML, &format!("<a href='https://a.org/{key}>x</a>")));
+        for odd in ["<a title='", "<a title=\"", "<a '", "<!--", "<a =", "<", "<a href=\"&"] {
+            assert!(!hit(uti::HTML, &odd.repeat(MOST_FORMATTED / odd.len())));
+        }
         let mut bytes = b"\xe8 <a href='".to_vec();
         bytes.extend(key.bytes());
         assert!(has_key(&Representation { item: 0, uti: uti::HTML.into(), data: bytes }), "not UTF-8");
+        let page = format!("<p>\u{e8}</p><a href='https://a.org/{key}'>x</a>");
+        for (mark, big) in [("", false), ("", true), ("\u{feff}", false), ("\u{feff}", true)] {
+            let units = format!("{mark}{page}");
+            let bytes = |u: u16| if big { u.to_be_bytes() } else { u.to_le_bytes() };
+            let data: Vec<u8> = units.encode_utf16().flat_map(bytes).collect();
+            assert_eq!(html_text(&data).as_deref(), Some(page.as_str()));
+            assert!(has_key(&Representation { item: 0, uti: uti::HTML.into(), data }), "UTF-16, {big}");
+        }
     }
 
     #[test]
@@ -211,6 +249,8 @@ mod tests {
         for switches in [r#"\\t "_blank""#, r#"\\n \\o "a tip""#, r"\\l here"] {
             assert!(hit(uti::RTF, &format!("{{\\fldinst HYPERLINK {switches} \"https://a.org/ghp_{end}\"}}")));
         }
+        let open = format!("{{\\fldinst HYPERLINK \"https://a.org/ghp_{end}}}{{\\fldrslt {}}}", "word ".repeat(9000));
+        assert!(hit(uti::RTF, &open), "no quote at the end");
         let after = "{\\fldinst HYPERLINK \"https://a.org\"}{\\fldrslt open}";
         assert!(!hit(uti::RTF, &format!("{{\\rtf1 {after} ghp_{end}}}")), "a key in the words");
         assert!(!hit(uti::RTF, &format!("{{\\rtf1 ghp_{end}}}")));

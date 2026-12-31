@@ -276,8 +276,7 @@ impl Capture {
 
     /// Readable text for the rare apps that only provide HTML.
     pub fn markup_text(&self) -> Option<String> {
-        let html = std::str::from_utf8(&self.first(uti::HTML)?.data).ok()?;
-        Some(html_words(html))
+        Some(html_words(&html_text(&self.first(uti::HTML)?.data)?))
     }
 
     fn guess_source(&self) -> Option<String> {
@@ -308,6 +307,20 @@ pub fn is_web(s: &str) -> bool {
         && s.split_once("://")
             .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
         && text::host(s).is_some()
+}
+
+/// HTML as it was written. A few apps give it in UTF-16, which begins with its mark or, as a
+/// tag is in ASCII, with an empty byte in the first letter.
+pub fn html_text(data: &[u8]) -> Option<Cow<'_, str>> {
+    let (data, read): (_, fn([u8; 2]) -> u16) = match data {
+        [0xff, 0xfe, rest @ ..] => (rest, u16::from_le_bytes),
+        [0xfe, 0xff, rest @ ..] => (rest, u16::from_be_bytes),
+        [1..=u8::MAX, 0, ..] => (data, u16::from_le_bytes),
+        [0, 1..=u8::MAX, ..] => (data, u16::from_be_bytes),
+        _ => return std::str::from_utf8(data).ok().map(Cow::Borrowed),
+    };
+    let units: Vec<u16> = data.as_chunks().0.iter().map(|two| read(*two)).collect();
+    Some(Cow::Owned(String::from_utf16_lossy(&units)))
 }
 
 /// Text that can be read from HTML without rendering the document.
@@ -353,7 +366,7 @@ pub fn html_words(mut html: &str) -> String {
     out
 }
 
-pub(crate) fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
+fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
     let tag = html.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     if !name.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '!' | '?')) {

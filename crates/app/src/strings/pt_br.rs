@@ -98,6 +98,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("Juntos passam de {size}: é demais para uma só cópia."),
     delete_clips: |n| format!("Apagar {n} Itens"),
     one_by_one: "Colar Um por Um",
+    line_by_line: "Colar Linha por Linha",
+    go_to_next: "Ir para o Próximo",
+    not_moving: "Parado por outro app: continue pelo menu",
 
     paste: "Colar",
     paste_plain: "Colar sem Formatação",

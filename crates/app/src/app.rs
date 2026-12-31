@@ -9,7 +9,7 @@ use crate::maccy::Import;
 use crate::panel::{Change, Notice, Panel};
 use crate::pasteboard::{self, Give, Origin};
 use crate::prefs::Prefs;
-use crate::queue::Queue;
+use crate::queue::{Entry as QueueEntry, Queue};
 use crate::reader::Reader;
 use crate::settings_file;
 use crate::share::{self, Contents, Shares};
@@ -501,6 +501,9 @@ define_class!(
 
         #[unsafe(method(stopPasting:))]
         fn stop_pasting(&self, _: Option<&AnyObject>) { self.ivars().queue.stop() }
+
+        #[unsafe(method(skipPasting:))]
+        fn skip_pasting(&self, _: Option<&AnyObject>) { self.queue().skip() }
 
         /// Nobody will be there to keep a promise, to erase what was deleted, or to finish an
         /// update. After one that is done, the new version has to open. Nothing can stop
@@ -2848,15 +2851,36 @@ impl App {
     /// The other way to use several clips, whatever they are. The first goes like any
     /// other, and each time one is pasted the next takes its place on the pasteboard.
     pub fn use_in_turn(&self, ids: &[i64], shift: bool, paste: bool) -> bool {
-        let v = self.ivars();
         if let [id] = ids {
             return self.use_clip(*id, shift, paste);
         }
+        self.begin_turns(ids.iter().copied().map(QueueEntry::whole).collect(), self.gives(shift), paste)
+    }
+
+    /// The lines of a text that can be pasted one at a time.
+    pub fn lines_of(&self, clip: &Clip) -> Option<Vec<std::rc::Rc<str>>> {
+        if clip.kind != Kind::Text || !self.can_edit(clip) {
+            return None;
+        }
+        let text = check("cannot read a clip", self.store().plain_text_of(clip.id)).flatten()?;
+        Some(several::paste_lines(&text)?.into_iter().map(std::rc::Rc::from).collect())
+    }
+
+    /// The same, a line of a text at a time. None if it is not such a text.
+    pub fn use_lines(&self, id: i64, paste: bool) -> Option<bool> {
+        let clip = check("cannot read a clip", self.store().clip(id)).flatten()?;
+        let entries = self.lines_of(&clip)?.into_iter().map(|line| QueueEntry { clip: id, line: Some(line) });
+        Some(self.begin_turns(entries.collect(), Give::Whole, paste))
+    }
+
+    fn begin_turns(&self, entries: Vec<QueueEntry>, give: Give, paste: bool) -> bool {
         if self.is_pasting() {
             return false;
         }
+        let Some(first) = entries.first().map(|entry| entry.clip) else { return false };
+        let v = self.ivars();
         v.chosen_in.set(self.in_front());
-        if !v.queue.start(ids, self.gives(shift)) {
+        if !v.queue.start(entries, give) {
             self.refused();
             return false;
         }
@@ -2868,7 +2892,7 @@ impl App {
         self.end_collection();
         self.hold_longer(&v.queue.waiting());
         // The others come later.
-        self.finish_choice(&ids[..1], paste);
+        self.finish_choice(&[first], paste);
         true
     }
 
@@ -2893,6 +2917,15 @@ impl App {
         check("cannot read a clip", self.store().representations(id)).map(pasteboard::without_lost_file)
     }
 
+    /// Lines do not read the disk again.
+    pub fn queued_contents(&self, entry: &QueueEntry) -> Option<Vec<Representation>> {
+        if let Some(line) = &entry.line {
+            Some(vec![Representation { item: 0, uti: uti::TEXT.into(), data: line.as_bytes().into() }])
+        } else {
+            self.contents(entry.clip)
+        }
+    }
+
     /// The pasteboard has a clip of the queue.
     pub fn wrote(&self, count: isize) {
         self.ivars().seen.set(count);
@@ -2900,9 +2933,19 @@ impl App {
     }
 
     /// The same clip, but no longer for the time of a paste.
-    pub fn put_for_good(&self, id: i64, give: Give) {
-        if self.write(&self.contents(id).unwrap_or_default(), give, self.any_hidden(&[id])) {
-            self.ivars().current.set(Some((self.ivars().seen.get(), id)));
+    pub fn put_for_good(&self, entry: &QueueEntry, give: Give) {
+        // A card number that was one line of many was not hidden there. Alone it is.
+        let secret = match &entry.line {
+            Some(line) => {
+                self.taken_now().hides
+                    && self.changed(None, line).is_some_and(|(capture, kind)| secret_in(&capture, kind).is_some())
+            }
+            None => self.any_hidden(&[entry.clip]),
+        };
+        if self.write(&self.queued_contents(entry).unwrap_or_default(), give, secret) {
+            let v = self.ivars();
+            // One line is not the clip: who opens the panel does not skip it.
+            v.current.set(entry.line.is_none().then(|| (v.seen.get(), entry.clip)));
         }
     }
 
@@ -2945,6 +2988,10 @@ impl App {
     pub fn still_to_paste(&self) -> Option<String> {
         let left = self.ivars().queue.left();
         (left > 0).then(|| (tr().still_to_paste)(left as u64))
+    }
+
+    pub fn queue_warning(&self) -> Option<&'static str> {
+        self.queue().stuck().then(|| tr().not_moving)
     }
 
     // MARK: Collect, then paste in order
@@ -2990,7 +3037,14 @@ impl App {
 
     pub fn menu_number(&self) -> String {
         let queue = self.queue();
-        self.collected().map_or_else(|| views::menu_number(queue.left(), queue.begun()), |n| format!("+{n}"))
+        if let Some(n) = self.collected() {
+            return format!("+{n}");
+        }
+        let mut number = views::menu_number(queue.left(), queue.begun());
+        if queue.stuck() {
+            number.push('!');
+        }
+        number
     }
 
     fn collection_changed(&self) {
@@ -3443,7 +3497,13 @@ impl App {
     /// Also what VoiceOver reads on the icon.
     pub fn tip(&self) -> String {
         let troubles = self.ivars().troubles.all().map(Trouble::text);
-        let rest = [self.still_to_paste(), self.paused_text().or_else(|| self.collecting_text())].into_iter().flatten();
+        let rest = [
+            self.still_to_paste(),
+            self.queue_warning().map(str::to_owned),
+            self.paused_text().or_else(|| self.collecting_text()),
+        ]
+        .into_iter()
+        .flatten();
         ["Copylatch".to_string()].into_iter().chain(troubles).chain(rest).collect::<Vec<_>>().join("\n")
     }
 
@@ -3540,6 +3600,9 @@ impl App {
     /// number that says so, the other next to the words.
     fn add_way_out(&self, menu: &NSMenu) {
         if self.ivars().queue.left() > 0 {
+            if self.queue().stuck() {
+                self.add_item(menu, tr().go_to_next, "forward.end", sel!(skipPasting:));
+            }
             self.add_item(menu, tr().stop_one_by_one, "stop.circle", sel!(stopPasting:));
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         } else if let Some(n) = self.collected() {

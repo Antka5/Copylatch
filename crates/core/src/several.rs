@@ -96,6 +96,18 @@ pub fn join_texts(texts: impl IntoIterator<Item = Option<String>>, by: Separator
     (all.len() <= max_bytes).then_some(all)
 }
 
+/// Keeps the original spacing of each nonblank line. A CRLF yields an empty
+/// part between CR and LF, which is skipped along with the other blank lines.
+pub fn paste_lines(text: &str) -> Option<Vec<&str>> {
+    const MOST: usize = 999;
+    let lines: Vec<_> = text
+        .split(['\n', '\r', '\u{2028}', '\u{2029}'])
+        .filter(|line| !line.trim().is_empty())
+        .take(MOST + 1)
+        .collect();
+    (2..=MOST).contains(&lines.len()).then_some(lines)
+}
+
 /// Adds the items of a clip after those of the others.
 pub fn add_items(all: &mut Vec<Representation>, clip: Vec<Representation>) {
     let first = all.last().map_or(0, |r| r.item + 1);
@@ -106,6 +118,18 @@ pub fn add_items(all: &mut Vec<Representation>, clip: Vec<Representation>) {
 mod tests {
     use super::*;
     use crate::uti;
+
+    #[test]
+    fn lines_keep_spacing_and_skip_blank_parts() {
+        assert_eq!(
+            paste_lines("\r\nα\r\n \t\r bravo \t\u{2028}charlie\u{2029}🎵"),
+            Some(vec!["α", " bravo \t", "charlie", "🎵"])
+        );
+        assert!(paste_lines("\r\n\t \r").is_none());
+        assert!(paste_lines("one\r\n").is_none());
+        assert_eq!(paste_lines(&"line\n".repeat(999)).unwrap().len(), 999);
+        assert!(paste_lines(&"line\n".repeat(1_000)).is_none());
+    }
 
     #[test]
     fn only_clips_of_the_same_sort_go_together() {

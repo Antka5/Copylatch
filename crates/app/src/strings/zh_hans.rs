@@ -100,6 +100,9 @@ pub const STRINGS: Strings = Strings {
     too_large: |size| format!("总大小超过 {size}，无法一次拷贝。"),
     delete_clips: |n| format!("删除 {n} 个项目"),
     one_by_one: "逐个粘贴",
+    line_by_line: "逐行粘贴",
+    go_to_next: "转到下一项",
+    not_moving: "被另一个应用打断：请从菜单继续",
 
     paste: "粘贴",
     paste_plain: "粘贴为纯文本",

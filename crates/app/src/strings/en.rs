@@ -139,6 +139,12 @@ pub const STRINGS: Strings = Strings {
     // A button for them, also in their menu: from then on each ⌘V gives the next one. It
     // comes after "Paste" or "Copy", below.
     one_by_one: "Paste One by One",
+    // In the menu of a text with several lines: each ⌘V gives the next line. Then, when an
+    // app that reads all that is copied has stopped the pasting: what the footer says, and
+    // the command that goes on, in the menu of the icon and of the gear.
+    line_by_line: "Paste Line by Line",
+    go_to_next: "Go to the Next One",
+    not_moving: "Stopped by another app: go on from the menu",
 
     // Right click on a clip. "Rename" is the word of the Finder. "Copy Text" is for an
     // image with a text in it, and is a button of the preview too, next to "Save…". So is

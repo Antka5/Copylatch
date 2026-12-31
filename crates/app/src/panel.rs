@@ -938,6 +938,11 @@ define_class!(
         #[unsafe(method(pasteOneByOne:))]
         fn paste_one_by_one(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_in_turn(ids, false, true)) }
 
+        #[unsafe(method(pasteLines:))]
+        fn paste_lines(&self, by: Option<&AnyObject>) {
+            self.choose(by, |ids| matches!(ids, [id] if app().use_lines(*id, true) == Some(true)));
+        }
+
         #[unsafe(method(copyClip:))]
         fn copy_clip(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, false, false)) }
 
@@ -1131,6 +1136,7 @@ pub fn keys_of(action: Sel) -> &'static str {
         // Also where Return copies: one command, one key.
         (sel!(copyClip:), "⌘C"),
         (sel!(pasteOneByOne:), "⌥↩"),
+        (sel!(pasteLines:), "⌥↩"),
         (sel!(editClip:), "⌘E"),
         (sel!(pinClip:), "⌘P"),
         (sel!(renameClip:), "⌘R"),
@@ -1221,9 +1227,9 @@ thread_local! {
 fn footer_texts() -> Vec<String> {
     let t = tr();
     let always = [t.paused, t.paused_until_tomorrow, t.paused_for_next_copy];
-    let refused = [t.copy_refused, t.text_not_saved, t.change_not_saved, t.joined_has_key];
+    let refused = [t.copy_refused, t.text_not_saved, t.change_not_saved, t.joined_has_key, t.not_moving];
     let mut all: Vec<String> = always.into_iter().chain(refused).map(String::from).collect();
-    all.push((t.still_to_paste)(100));
+    all.push((t.still_to_paste)(999));
     all.extend([(t.collecting)(0), (t.collecting)(100), t.not_ready.into()]);
     all.extend(Trouble::ALL.map(Trouble::text));
     all.extend(About::ALL.map(About::keys));
@@ -2268,7 +2274,11 @@ impl Panel {
         let fault = || app().troubles().fault().map(Trouble::text);
         v.about.set(about);
         let name = || (about == About::Name).then(|| about.keys());
-        let said = notice.or_else(name).or_else(fault).or_else(|| app().still_to_paste());
+        let said = notice
+            .or_else(name)
+            .or_else(fault)
+            .or_else(|| app().queue_warning().map(String::from))
+            .or_else(|| app().still_to_paste());
         // Once is enough.
         let said = said.or(text.or_else(|| app().collecting_text()).filter(|_| about != About::Paused));
         let keys = about.keys();
@@ -3628,7 +3638,13 @@ impl Panel {
             36 | 76 if self.offers_import() => app().imports().start(true),
             124 if sideways && self.would_unfold() => self.unfold(),
             123 if sideways && matches!(self.about(), About::Clip(clip) if clip.pinned) => self.fold(),
-            36 | 76 if option => self.choose(None, |ids| app().use_in_turn(ids, shift, !command)),
+            36 | 76 if option => self.choose(None, |ids| {
+                let lines = match ids {
+                    [id] => app().use_lines(*id, !command),
+                    _ => None,
+                };
+                lines.unwrap_or_else(|| app().use_in_turn(ids, shift, !command))
+            }),
             36 | 76 => self.choose(None, |ids| app().use_clips(ids, shift, !command)),
             53 => {
                 let chosen = !v.chosen.borrow().is_empty();
@@ -4010,6 +4026,9 @@ impl Panel {
         }
         if paste {
             add(tr().copy, "doc.on.doc", sel!(copyClip:));
+        }
+        if app().lines_of(&clip).is_some() {
+            add(tr().line_by_line, "list.number", sel!(pasteLines:));
         }
         if let Some((color, raw)) = true_color(&clip) {
             let forms = NSMenu::initWithTitle(NSMenu::alloc(self.mtm()), &NSString::from_str(tr().copy_color));

@@ -44,7 +44,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
 use opening::{opening, reopening};
-use pasting::{aiming, in_turn, joined, sharing, using_up};
+use pasting::{aiming, in_turn, joined, line_by_line, sharing, using_up};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
@@ -510,6 +510,7 @@ pub fn run(mtm: MainThreadMarker) {
             measure_import(mtm, &board, &dir);
         }
         if !["--import", "--sharp"].iter().any(|f| has(f)) {
+            memory::measure_lines(mtm, &board);
             measure_large(mtm, &board);
         }
     } else if has("--demo") {
@@ -573,6 +574,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("deleting", &|| deleting(mtm, &board)),
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
+            ("line_by_line", &|| line_by_line(mtm, &board)),
             ("collecting", &|| collecting::collecting(mtm, &board)),
             ("using_up", &|| using_up(mtm, &board, &dir)),
             ("color_forms", &|| formats::color_forms(mtm, &board)),

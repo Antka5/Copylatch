@@ -561,9 +561,10 @@ mod tests {
     #[test]
     fn contents_that_have_lost_their_clip_are_not_given() {
         type Refuses = fn(&Store) -> bool;
-        let readers: [(&str, Refuses); 10] = [
+        let readers: [(&str, Refuses); 11] = [
             ("representations", |s| s.representations(2).is_err()),
             ("text", |s| s.text(2, 100).is_err()),
+            ("plain_text_of", |s| s.plain_text_of(2).is_err()),
             ("text_bytes", |s| s.text_bytes(2).is_err()),
             ("is_formatted", |s| s.is_formatted(2).is_err()),
             ("first_file", |s| s.first_file(2).is_err()),

@@ -24,6 +24,7 @@
 - **Più elementi insieme.** Sceglili con ⌘-clic, ⇧-clic o ⇧↑ ⇧↓, poi fai clic su uno di loro per incollarli in una volta, nell'ordine in cui li hai scelti. Testi e link vanno uno sotto l'altro, immagini e file come se li avessi copiati insieme nel Finder. I due tipi non si mescolano.
 - **Unisci i testi con un separatore.** Seleziona più testi o link e apri il loro menu per unirli con uno spazio, una virgola, una tabulazione o una riga vuota. **Salva come unico elemento fissato** li mette uno sotto l’altro e conserva il risultato per riusarlo.
 - **Oppure uno alla volta.** Sceglili e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare al pannello. Qui testi, immagini e file si possono mescolare. Un numero accanto all'icona nella barra dei menu dice quanti ne mancano.
+- **Incolla una riga alla volta.** Seleziona un testo con 2–999 righe non vuote e fino a 1 MB di testo semplice, poi premi ⌥↩ o scegli **Incolla una riga alla volta**. Se **Incolla nell’app attiva** è attivo e ha il permesso, la prima riga viene incollata subito. Con ⌘⌥↩ aspetta il primo ⌘V. Ogni ⌘V incolla la riga successiva come testo semplice. Se appare `!` accanto al numero, scegli **Passa al successivo** o **Smetti di incollare uno alla volta** dal menu dell’icona o dell’ingranaggio.
 - **Raccogli, poi incolla in ordine.** Scegli **Raccogli e incolla in ordine** dal menu, copia quello che ti serve in qualsiasi app, poi scegli **Incolla in ordine**. Ogni ⌘V incolla il successivo. Mentre raccogli, un numero con il più conta le copie e ⌘V incolla sempre l'ultima. Nelle impostazioni puoi darle una scorciatoia.
 - **Usa un elemento una volta sola.** Fai clic destro su un elemento non fissato e scegli **Incolla ed elimina** o **Copia ed elimina**. Esce dalla cronologia senza possibilità di annullare e puoi incollarlo fino alla prossima copia. Se copi altro prima di incollarlo, l’elemento è perso. Per i file si elimina solo la voce nella cronologia.
 - **Correggi prima di incollare:** ⌘E apre un testo o un link in una piccola finestra. Lo modifichi, poi lo incolli o lo salvi al posto di quello vecchio.
@@ -73,7 +74,7 @@
 | ⌘-clic | Sceglie un elemento in più, o lo toglie |
 | ⇧-clic | Se ne hai già scelti, aggiunge tutti quelli fino a lì. Altrimenti fa come ⇧↩ |
 | ⇧↑ ⇧↓ | Sceglie un elemento in più sopra o sotto, o torna indietro |
-| ⌥↩ | Incolla uno alla volta gli elementi scelti: ogni ⌘V incolla il successivo. Anche con ⇧, come testo semplice |
+| ⌥↩ | Incolla uno alla volta gli elementi scelti o le righe di un testo. Con più elementi, usa ⇧ per passare tra testo semplice e formattato |
 | ⌘C | Copia senza incollare |
 | ⌘1 … ⌘9 | Sceglie uno dei primi nove elementi |
 | ⇥ | Filtro successivo |

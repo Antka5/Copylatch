@@ -115,6 +115,9 @@ pub struct Strings {
     pub too_large: fn(&str) -> String,
     pub delete_clips: fn(u64) -> String,
     pub one_by_one: &'static str,
+    pub line_by_line: &'static str,
+    pub go_to_next: &'static str,
+    pub not_moving: &'static str,
 
     pub paste: &'static str,
     pub paste_plain: &'static str,

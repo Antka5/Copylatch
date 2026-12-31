@@ -4,6 +4,38 @@
 //! small letters, or all of them. Pieces of a thousand pixels are read well. A
 //! reading of the whole picture adds the texts that are too large for a piece.
 
+/// QR payloads are untrusted. Keep only complete web addresses without credentials.
+pub fn address(payload: &str) -> Option<&str> {
+    use crate::text;
+    if payload.len() > 2048
+        || !text::is_link(payload)
+        || payload.chars().any(|c| c.is_whitespace() || c.is_control() || text::is_invisible(c))
+    {
+        return None;
+    }
+    let (scheme, rest) = payload.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || rest.split(['/', '?', '#']).next()?.contains('@')
+    {
+        return None;
+    }
+    text::host(payload).map(|_| payload)
+}
+
+/// In the order they were read, once each, across all pictures in a clip.
+pub fn addresses<'a>(payloads: impl IntoIterator<Item = &'a str>, hide: bool) -> String {
+    let mut kept = Vec::new();
+    for url in payloads.into_iter().filter_map(address) {
+        if !kept.contains(&url) && !(hide && crate::secrets::find(url).is_some()) {
+            kept.push(url);
+            if kept.len() == 20 {
+                break;
+            }
+        }
+    }
+    kept.join("\n")
+}
+
 /// The longest side that is read well in one go, in pixels.
 const SIDE: f64 = 1000.0;
 /// How far a piece goes into the ones around it, so that what is between two of them
@@ -268,5 +300,47 @@ mod tests {
             (all[1], vec![line("right", 1200.0, 100.0, 1290.0, 120.0)]),
         ];
         assert_eq!(texts(&merge(vec![], parts)), ["left", "right", "below"]);
+    }
+}
+
+#[cfg(test)]
+mod qr_tests {
+    use super::*;
+    #[test]
+    fn only_web_addresses_without_credentials() {
+        for bad in [
+            "otpauth://totp/foo",
+            "otpauth-migration://offline",
+            "WIFI:S:test;P:orchid7;;",
+            "4111111111111111",
+            "mailto:a@b",
+            "mailto:x://example.org",
+            "https://user@site",
+            "http://user:a%40bc@site",
+            "https://",
+            "https:///path",
+            " https://site",
+            "https://site/a b",
+            "https://site\nnext",
+            "https://site/\u{200b}",
+            "https://site/\0",
+        ] {
+            assert_eq!(address(bad), None, "{bad:?}");
+        }
+        let max = format!("https://{}", "a".repeat(2040));
+        assert_eq!(address(&max), Some(max.as_str()));
+        assert_eq!(address(&(max + "b")), None);
+        let token = format!("https://example.org/ghp_{}", "a2bzKx94Q".repeat(4));
+        assert!(crate::secrets::find(&token).is_some());
+        for url in ["https://example.org/a@b", "HTTP://example.org?password=orchid7", &token] {
+            for hide in [true, false] {
+                assert_eq!(
+                    addresses([url, url], hide),
+                    if hide && crate::secrets::find(url).is_some() { "" } else { url }
+                );
+            }
+        }
+        let many: Vec<_> = (0..25).map(|i| format!("https://example.org/{i}")).collect();
+        assert_eq!(addresses(many.iter().map(String::as_str), false), many[..20].join("\n"));
     }
 }

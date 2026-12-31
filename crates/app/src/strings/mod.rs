@@ -134,6 +134,8 @@ pub struct Strings {
     pub copy_and_delete: &'static str,
     pub rename: &'static str,
     pub show_in_history: &'static str,
+    pub qr_code: &'static str,
+    pub copy_link: &'static str,
     pub copy_text: &'static str,
     pub copy_color: &'static str,
     pub save_image: &'static str,

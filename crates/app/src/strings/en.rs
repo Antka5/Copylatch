@@ -166,6 +166,8 @@ pub const STRINGS: Strings = Strings {
     // Other actions on a single clip.
     rename: "Rename",
     show_in_history: "Show in History",
+    qr_code: "QR code",
+    copy_link: "Copy Link",
     copy_text: "Copy Text",
     copy_color: "Copy Color As",
     save_image: "Save Image…",

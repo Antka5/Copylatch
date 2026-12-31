@@ -11,6 +11,7 @@
 
 - **Search** that ignores case and accents, and marks the words it finds.
 - **Text in images.** The search finds a screenshot by the text in it, and you can copy that text. macOS reads it on your Mac, in a process of its own, closed off from the network and from your history wherever macOS can start its sandbox, and you can turn this off.
+- **QR codes in images.** Search for a web address in a QR code or choose **Copy Link** in the preview or menu. The preview shows the first address and how many more there are. Copylatch copies up to 20 different links, one per line, and never opens them. It skips addresses with login credentials. A link like `https://example.org/?password=orchid7` is saved in plain text, just as if you had copied it. Turning off **Recognize text to search and copy it** also stops QR recognition. Images already read are left as they are.
 - **Quick filters.** Text, images, links and files, or type `app:safari` and `type:image` in the search.
 - **Search by day.** The calendar at the end of the search has a menu with today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
 - **Your own texts.** ⌘N writes a new one, such as a reply you send often. Give it a name if you like: it stays with the pinned clips, ready to paste.

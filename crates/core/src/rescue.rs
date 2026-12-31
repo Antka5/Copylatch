@@ -247,7 +247,19 @@ fn clip(
     }
     // One that is missing is read again.
     if let Some(found) = one::<String>(old, "SELECT text FROM texts WHERE clip = ?1", id) {
-        let folded = text::fold(text::prefix(&found, text::SEARCH_CHARS));
+        let mut codes = String::new();
+        if f.kind == Kind::Image
+            && let Some(raw) = one::<String>(old, "SELECT text FROM codes WHERE clip=?1", id)
+        {
+            let hide = new
+                .query_row("SELECT value FROM settings WHERE key='hide_secrets'", [], |r| r.get::<_, String>(0))
+                .map_or(true, |v| v != "0");
+            codes = crate::reading::addresses(raw.split('\n'), hide);
+            if !codes.is_empty() {
+                new.execute("INSERT INTO codes VALUES(?1,?2)", params![id, codes])?;
+            }
+        }
+        let folded = crate::store::image_search(&found, &codes);
         new.execute("INSERT INTO texts VALUES(?1, 1, ?2, ?3)", params![id, folded, found])?;
     }
     crate::store::fill(new, id, &c)?;

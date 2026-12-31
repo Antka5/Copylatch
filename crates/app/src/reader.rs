@@ -63,7 +63,9 @@ const REST: i64 = 10 * 60 * SECOND;
 /// Whether a sandbox has started since the app opened. Then it does on this Mac.
 pub static STARTED: AtomicBool = AtomicBool::new(false);
 
-type Answer = (i64, Result<String, String>);
+const FIND_CODES: &str = "--find-codes";
+type Reading = (String, String);
+type Answer = (i64, Result<Reading, String>);
 
 pub struct Reader {
     /// The folder of the history, without links, as it was when the history was opened.
@@ -173,9 +175,18 @@ impl Reader {
         self.busy.set(true);
         let send = self.answers.0.clone();
         std::thread::spawn(move || {
-            let texts: Result<Vec<String>, String> =
-                images.into_iter().map(|i| ask(i, private.as_ref(), failed)).collect();
-            let texts = texts.map(|t| t.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n"));
+            let texts = images.into_iter().try_fold((String::new(), String::new()), |(mut words, mut links), image| {
+                let (text, codes) = ask(image, private.as_ref(), failed)?;
+                for (all, part) in [(&mut words, text), (&mut links, codes)] {
+                    if !part.is_empty() {
+                        if !all.is_empty() {
+                            all.push('\n');
+                        }
+                        all.push_str(&part);
+                    }
+                }
+                Ok((words, links))
+            });
             let _ = send.send((id, texts));
             system::trim_memory();
             system::on_main(answers_ready);
@@ -196,11 +207,15 @@ impl Reader {
                 // It gets other chances, when nobody uses the Mac.
                 self.others.set(true);
             }
-            let text = found.as_deref().ok();
-            if let Err(e) = app().store().set_image_text(id, text) {
+            let text = found.as_ref().ok().map(|r| r.0.as_str());
+            let codes = found
+                .as_ref()
+                .map(|r| reading::addresses(r.1.split('\n'), app().settings().hide_secrets))
+                .unwrap_or_default();
+            if let Err(e) = app().store().set_image_text(id, text, &codes) {
                 eprintln!("copylatch: cannot keep the text of an image: {e}");
                 self.others.set(false);
-            } else if text.is_some_and(|t| !t.is_empty()) {
+            } else if !codes.is_empty() || text.is_some_and(|t| !t.is_empty()) {
                 app().with_panel(|p| p.text_found(id));
             }
         }
@@ -258,7 +273,7 @@ impl Launch {
             tool: "/usr/bin/sandbox-exec".into(),
             profile: include_str!("reader.sb").into(),
             program: program.into(),
-            arguments: [ARGUMENT, SAY_READY].map(OsString::from).into(),
+            arguments: [ARGUMENT, SAY_READY, FIND_CODES].map(OsString::from).into(),
             name,
             caches,
             compiled: compiled()?,
@@ -346,7 +361,7 @@ fn said_ready(child: &mut Child, patience: Duration) -> Result<bool, Error> {
 /// It would, on a Mac where the sandbox has stopped starting, if the failure was lost: the
 /// app ended before it was written, or could not write it, or a damaged history was
 /// recovered, or the clip was deleted and the picture copied again.
-fn ask(image: Vec<u8>, private: Option<&Private>, failed: bool) -> Result<String, String> {
+fn ask(image: Vec<u8>, private: Option<&Private>, failed: bool) -> Result<Reading, String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let launch = private.ok_or_else(|| Error::other("no place for the history")).and_then(|p| Launch::new(&program, p));
     #[cfg(feature = "self-test")]
@@ -358,14 +373,14 @@ fn ask(image: Vec<u8>, private: Option<&Private>, failed: bool) -> Result<String
             eprintln!("copylatch: an image is read without a sandbox, which does not start: {why}");
             #[cfg(feature = "self-test")]
             crate::selftest::OUTSIDE.fetch_add(1, Relaxed);
-            with_pipes(Command::new(program).arg(ARGUMENT)).map_err(|e| e.to_string())?
+            with_pipes(Command::new(program).args([ARGUMENT, FIND_CODES])).map_err(|e| e.to_string())?
         }
     };
     text_from(child, image)
 }
 
 /// Sends the image and waits for its text.
-pub fn text_from(mut child: Child, image: Vec<u8>) -> Result<String, String> {
+pub fn text_from(mut child: Child, image: Vec<u8>) -> Result<Reading, String> {
     let (input, output) = (child.stdin.take(), child.stdout.take());
     let (Some(mut input), Some(output)) = (input, output) else { return Err("no pipes".into()) };
     let sent = input.write_all(&(image.len() as u64).to_le_bytes()).and_then(|()| input.write_all(&image));
@@ -381,7 +396,27 @@ pub fn text_from(mut child: Child, image: Vec<u8>) -> Result<String, String> {
         return Err(status.to_string());
     }
     sent.and(read).map_err(|e| e.to_string())?;
-    Ok(String::from_utf8_lossy(&text).into_owned())
+    Ok(decode(&text))
+}
+
+/// Older readers send only words. Never repair a damaged or incomplete address.
+fn decode(bytes: &[u8]) -> Reading {
+    let mut parts = bytes.split(|&b| b == 0);
+    let text = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+    parts.next_back();
+    (text, reading::addresses(parts.filter_map(|p| std::str::from_utf8(p).ok()), false))
+}
+
+fn encode(mut text: String, codes: &str) -> String {
+    text.retain(|c| c != '\0');
+    if text.len() + codes.len() + 2 <= MOST_TEXT as usize {
+        text.push('\0');
+        for url in codes.lines() {
+            text.push_str(url);
+            text.push('\0');
+        }
+    }
+    text
 }
 
 // MARK: In the other process
@@ -412,7 +447,8 @@ pub fn read_and_exit() -> ! {
         let _ = input.read(&mut [0]);
         exit(1);
     });
-    let done = match recognize(&image) {
+    let codes = std::env::args_os().skip(2).any(|a| a == FIND_CODES);
+    let done = match recognize(&image, codes) {
         Ok(text) => output.write_all(text.as_bytes()).is_ok(),
         Err(why) => {
             eprintln!("copylatch: {why}");
@@ -430,26 +466,31 @@ fn exit(code: i32) -> ! {
 
 /// The text in an image. Empty for one without text, and for one that is damaged: it
 /// will not get better.
-fn recognize(image: &[u8]) -> Result<String, String> {
+fn recognize(image: &[u8], codes: bool) -> Result<String, String> {
     autoreleasepool(|_| {
         images::with_pixels(image, MOST_PIXELS, |image, (width, height)| {
             let parts = reading::pieces(width, height);
             let whole = Area { left: 0.0, top: 0.0, right: f64::from(width), bottom: f64::from(height) };
             let areas: Vec<Area> = [whole].into_iter().chain(parts.iter().map(|p| p.area)).collect();
-            let mut found = lines(image, whole, &areas)?.into_iter();
+            let (found, vision) = autoreleasepool(|_| lines(image, whole, &areas))?;
+            let mut found = found.into_iter();
             let all = found.next().unwrap_or_default();
             let parts: Vec<(Piece, Vec<Line>)> = parts.into_iter().zip(found).collect();
             let lines = reading::merge(all, parts);
             // A mark on a picture is not a text.
             let texts = lines.iter().map(|l| l.text.trim()).filter(|t| t.contains(char::is_alphanumeric));
-            Ok(texts.collect::<Vec<_>>().join("\n"))
+            let text = texts.collect::<Vec<_>>().join("\n");
+            if !codes {
+                return Ok(text);
+            }
+            Ok(encode(text, &barcodes(image, vision).unwrap_or_default()))
         })
         .unwrap_or(Ok(String::new()))
     })
 }
 
 /// What Vision reads in each area of an image.
-fn lines(image: *const CgImage, whole: Area, areas: &[Area]) -> Result<Vec<Vec<Line>>, String> {
+fn lines(image: *const CgImage, whole: Area, areas: &[Area]) -> Result<(Vec<Vec<Line>>, *mut c_void), String> {
     // Not linked, so that the app never asks for it.
     // SAFETY: a framework that comes with macOS.
     let loaded = unsafe {
@@ -479,7 +520,40 @@ fn lines(image: *const CgImage, whole: Area, areas: &[Area]) -> Result<Vec<Vec<L
         let done: Result<(), Retained<NSError>> =
             msg_send![&*handler, performRequests: &*NSArray::from_retained_slice(&requests), error: _];
         done.map_err(|e| e.localizedDescription().to_string())?;
-        Ok(requests.iter().zip(areas).map(|(r, area)| results(r, area)).collect())
+        Ok((requests.iter().zip(areas).map(|(r, area)| results(r, area)).collect(), loaded))
+    }
+}
+
+/// One request on the whole image. Failure here cannot discard a successful text reading.
+fn barcodes(image: *const CgImage, vision: *mut c_void) -> Option<String> {
+    #[cfg(feature = "self-test")]
+    if std::env::args_os().any(|a| a == "--fail-codes") {
+        return None;
+    }
+    let request = AnyClass::get(c"VNDetectBarcodesRequest")?;
+    let handler = AnyClass::get(c"VNImageRequestHandler")?;
+    // SAFETY: Vision remains loaded for the life of this reader. The exported QR
+    // symbology is an NSString constant. Only barcode observations have a payload.
+    unsafe {
+        let symbol = libc::dlsym(vision, c"VNBarcodeSymbologyQR".as_ptr()).cast::<*const NSString>();
+        let qr = (*symbol.as_ref()?).as_ref()?;
+        let r: Retained<AnyObject> = msg_send![request, new];
+        let _: () = msg_send![&*r, setSymbologies: &*NSArray::from_slice(&[qr])];
+        let options: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::new();
+        let handler: Retained<AnyObject> =
+            msg_send![msg_send![handler, alloc], initWithCGImage: image, options: &*options];
+        let done: Result<(), Retained<NSError>> =
+            msg_send![&*handler, performRequests: &*NSArray::from_slice(&[&*r]), error: _];
+        done.ok()?;
+        let found: Option<Retained<NSArray<AnyObject>>> = msg_send![&*r, results];
+        let payloads: Vec<_> = found?
+            .iter()
+            .filter_map(|o| {
+                let value: Option<Retained<NSString>> = msg_send![&*o, payloadStringValue];
+                value.map(|s| s.to_string())
+            })
+            .collect();
+        Some(reading::addresses(payloads.iter().map(String::as_str), false))
     }
 }
 
@@ -506,4 +580,31 @@ unsafe fn results(request: &AnyObject, area: &Area) -> Vec<Line> {
 fn within(a: &Area, whole: &Area) -> NSRect {
     let (width, height) = (whole.width(), whole.height());
     crate::views::rect(a.left / width, 1.0 - a.bottom / height, a.width() / width, a.height() / height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_complete_codes_after_the_text() {
+        for bytes in [
+            b"old".as_slice(),
+            b"old\0",
+            b"old\0\0",
+            b"old\0https://site",
+            b"old\0https://site/\xc3\0",
+            b"old\0WIFI:abc\0",
+        ] {
+            assert_eq!(decode(bytes), ("old".into(), String::new()));
+        }
+        assert_eq!(decode(b"\xff\0https://one\0https://two\0bad"), ("�".into(), "https://one\nhttps://two".into()));
+        let link = "https://site";
+        for extra in [0, 1, 2] {
+            let text = "a".repeat(MOST_TEXT as usize - link.len() - 3 + extra);
+            let wire = encode(text.clone(), link);
+            assert!(wire.len() <= MOST_TEXT as usize);
+            assert_eq!(decode(wire.as_bytes()), (text, if extra == 2 { String::new() } else { link.into() }));
+        }
+        assert_eq!(encode("a\0b".into(), link), "ab\0https://site\0");
+    }
 }

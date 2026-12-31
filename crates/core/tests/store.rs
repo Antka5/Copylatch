@@ -197,8 +197,8 @@ fn an_image_is_found_by_the_text_in_it() {
     let found = |s: &Store, id| (s.is_read(id).unwrap(), s.has_image_text(id).unwrap(), s.image_text(id).unwrap());
     assert_eq!(found(&s, bill), (false, false, None));
 
-    s.set_image_text(bill, Some("Fattura n. 4821\nPerché no\n請求書")).unwrap();
-    s.set_image_text(photo, Some("")).unwrap();
+    s.set_image_text(bill, Some("Fattura n. 4821\nPerché no\n請求書"), "").unwrap();
+    s.set_image_text(photo, Some(""), "").unwrap();
     assert_eq!(found(&s, bill), (true, true, Some("Fattura n. 4821\nPerché no\n請求書".into())));
     assert_eq!(found(&s, photo), (true, false, None), "nothing in it, and no need to look again");
     assert_eq!(
@@ -217,7 +217,7 @@ fn an_image_is_found_by_the_text_in_it() {
     s.delete(bill).unwrap();
     assert_eq!((found(&s, bill), ids(&s, "4821").len()), ((false, false, None), 0));
     // It was deleted while it was being read.
-    s.set_image_text(bill, Some("too late")).unwrap();
+    s.set_image_text(bill, Some("too late"), "").unwrap();
     assert_eq!((found(&s, bill), ids(&s, "late").len()), ((false, false, None), 0));
 }
 
@@ -227,17 +227,17 @@ fn images_are_read_once_from_the_newest() {
     let [a, b, c] = [1, 2, 3].map(|at| add(&mut s, uti::PNG, &[at as u8], "Safari", at));
     text(&mut s, "not an image", 9);
     assert_eq!(s.unread_image().unwrap(), Some(c));
-    s.set_image_text(c, Some("")).unwrap();
+    s.set_image_text(c, Some(""), "").unwrap();
     assert_eq!(s.unread_image().unwrap(), Some(b));
     // One that fails lets the others go first, and is not tried for ever.
     assert!(!s.has_failed(b).unwrap() && !s.has_failed(c).unwrap());
-    s.set_image_text(b, None).unwrap();
+    s.set_image_text(b, None, "").unwrap();
     assert!(s.has_failed(b).unwrap());
     assert_eq!(s.unread_image().unwrap(), Some(a));
-    s.set_image_text(a, Some("a")).unwrap();
+    s.set_image_text(a, Some("a"), "").unwrap();
     for _ in 0..2 {
         assert_eq!(s.unread_image().unwrap(), Some(b));
-        s.set_image_text(b, None).unwrap();
+        s.set_image_text(b, None, "").unwrap();
     }
     assert_eq!((s.unread_image().unwrap(), s.is_read(b).unwrap()), (None, false));
 }
@@ -707,7 +707,7 @@ fn a_history_of_version_1_gets_names_and_loses_nothing() {
         s.set_name(1, "Primo").unwrap();
         assert_eq!(text(&mut s, "uno", 3), 1);
     }
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), copylatch_core::store::HISTORY_VERSION);
     {
         // Whoever goes back to an old version: it only looks for version 0, and goes on
         // as before. It copies "due" again, and "tre" for the first time.
@@ -784,10 +784,10 @@ fn a_history_of_version_1_gets_the_text_of_images_and_loses_nothing() {
         assert_eq!(s.settings().unwrap().max_mb, 5);
         // The images already there are waiting to be read.
         assert_eq!(s.unread_image().unwrap(), Some(3));
-        s.set_image_text(3, Some("Totale 12 €")).unwrap();
+        s.set_image_text(3, Some("Totale 12 €"), "").unwrap();
         assert_eq!(text(&mut s, "uno", 4), 1);
     }
-    assert_eq!(version(&path), 3);
+    assert_eq!(version(&path), copylatch_core::store::HISTORY_VERSION);
     {
         // Whoever goes back to an old version: it only looks for version 0, and goes on
         // as before. It copies the image again, and another one, and deletes a text.
@@ -815,14 +815,14 @@ fn an_upgrade_that_fails_at_the_last_step_undoes_the_others() {
         let db = Connection::open(&path).unwrap();
         db.execute_batch(VERSION_1).unwrap();
         fill_version_1(&db, |t| t.into());
-        // In the way of the table of the texts, which comes after the names.
-        db.execute_batch("CREATE TABLE texts(other TEXT)").unwrap();
+        // In the way of the last step, after names and image text.
+        db.execute_batch("CREATE TABLE codes(other TEXT)").unwrap();
     }
     assert!(Store::open_or_recover(&path, 9, || None).is_err());
     let db = Connection::open(&path).unwrap();
     let names = "SELECT COUNT(*) FROM pragma_table_info('clips') WHERE name = 'name'";
     assert_eq!((version(&path), db.query_row(names, [], |r| r.get::<_, i64>(0)).unwrap()), (1, 0));
-    db.execute_batch("DROP TABLE texts").unwrap();
+    db.execute_batch("DROP TABLE codes").unwrap();
     assert_eq!(ids(&Store::open(&path).unwrap(), ""), [1, 2]);
 }
 
@@ -884,7 +884,7 @@ fn filled(path: &Path) {
         let thumb = (k == Kind::Image).then_some(Thumbnail { png, width: 40, height: 30 });
         assert_eq!(s.insert(&c, k, thumb.as_ref(), i * 1000).unwrap().id, i);
         if k == Kind::Image {
-            s.set_image_text(i, Some(&format!("scritto dentro {i}"))).unwrap();
+            s.set_image_text(i, Some(&format!("scritto dentro {i}")), "").unwrap();
         }
     }
     s.set_name(7, "Il settimo").unwrap();
@@ -2220,4 +2220,74 @@ fn lately_includes_both_ends_and_a_recent_use_but_no_pin_or_future() {
     s.start_clearing().unwrap();
     assert!(s.lately(1, 6).unwrap().is_empty());
     assert!(s.unchanged(&chosen).unwrap().is_empty());
+}
+
+#[test]
+fn old_images_are_not_read_again_for_codes() {
+    let dir = TempDir::new("before-codes");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    let (c, k) = clip(uti::PNG, b"old photo", "Preview");
+    let id = s.insert(&c, k, None, 1).unwrap().id;
+    s.set_image_text(id, Some("old photo"), "").unwrap();
+    drop(s);
+    Connection::open(&path).unwrap().execute_batch("DROP TABLE codes; PRAGMA user_version=3").unwrap();
+    let s = Store::open(&path).unwrap();
+    assert_eq!(version(&path), copylatch_core::store::HISTORY_VERSION);
+    assert_eq!(s.unread_image().unwrap(), None);
+    assert_eq!(s.codes(id).unwrap(), None);
+    assert_eq!(s.image_text(id).unwrap().as_deref(), Some("old photo"));
+}
+
+#[test]
+fn codes_are_separate_and_rechecked_during_recovery() {
+    let dir = TempDir::new("recover-codes");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    let (c, k) = clip(uti::PNG, b"photo", "Preview");
+    let id = s.insert(&c, k, None, 1).unwrap().id;
+    let url = "https://example.org/primavera";
+    s.set_image_text(id, Some(""), url).unwrap();
+    assert!(!s.has_image_text(id).unwrap());
+    assert_eq!(ids(&s, "primavera"), [id]);
+    s.set_image_text(id, Some("pagina"), "").unwrap();
+    assert!(ids(&s, "primavera").is_empty());
+    drop(s);
+    Connection::open(&path)
+        .unwrap()
+        .execute("INSERT INTO codes VALUES(?1,?2)", params![id, format!("{url}\nhttps://unsafe@host\nWIFI:secret")])
+        .unwrap();
+    let (s, _) = Store::recover(&path, 100, None).unwrap();
+    assert_eq!(s.codes(id).unwrap().as_deref(), Some(url));
+    assert_eq!(s.image_text(id).unwrap().as_deref(), Some("pagina"));
+    assert_eq!(ids(&s, "pagina primavera"), [id]);
+    assert!(ids(&s, "unsafe").is_empty());
+    drop(s);
+    ruin(&path, [root(&path, "codes")]);
+    let (s, _) = Store::recover(&path, 200, None).unwrap();
+    assert_eq!(s.codes(id).unwrap(), None);
+    assert_eq!(ids(&s, "pagina"), [id]);
+}
+
+#[test]
+fn a_late_code_cannot_survive_erasure() {
+    for partial in [false, true] {
+        let dir = TempDir::new("late-codes");
+        let path = dir.0.join("history.sqlite");
+        let mut s = Store::open(&path).unwrap();
+        let (c, k) = clip(uti::PNG, &vec![1; 9_000_000], "Preview");
+        let id = s.insert(&c, k, None, 1).unwrap().id;
+        let url = "https://example.org/primavera";
+        if partial {
+            s.set_image_text(id, Some(""), url).unwrap();
+            assert_eq!(s.erase_some(&[id]).unwrap(), 0);
+        } else {
+            s.start_clearing().unwrap();
+        }
+        s.set_image_text(id, Some("late"), url).unwrap();
+        assert_eq!(s.codes(id).unwrap(), None);
+        let db = Connection::open(&path).unwrap();
+        assert_eq!(db.query_row("SELECT count(*) FROM clips", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        assert_eq!(db.query_row("SELECT count(*) FROM codes", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
 }

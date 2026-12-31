@@ -246,7 +246,7 @@ fn first_time(tree: &Path, dir: &Path) {
     assert!(!own.iter().any(|p| p.symlink_metadata().is_ok()), "something is already in {own:?}");
     let image = word("Prima volta");
     let start = Instant::now();
-    let text = launch.start().map_err(|e| e.to_string()).and_then(|child| reader::text_from(child, image));
+    let text = launch.start().map_err(|e| e.to_string()).and_then(|child| reader::text_from(child, image).map(|r| r.0));
     // Without a neural engine, as on the Macs of GitHub, Vision prepares nothing.
     let prepared = if own[0].exists() { "and prepared its model" } else { "and prepared no model" };
     println!("     it read the first image in {:.1} s, {prepared}", start.elapsed().as_secs_f64());

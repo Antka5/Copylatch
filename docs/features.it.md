@@ -11,6 +11,7 @@
 
 - **Cerca** ignorando maiuscole e accenti: le parole trovate sono evidenziate.
 - **Testo nelle immagini.** La ricerca trova una schermata dal testo che contiene, e quel testo si può copiare. Lo legge macOS sul tuo Mac, in un processo a parte, chiuso alla rete e alla cronologia dovunque macOS riesca ad avviarne la sandbox, e si può disattivare.
+- **Codici QR nelle immagini.** Puoi cercare un indirizzo web contenuto in un codice QR o scegliere **Copia link** nell’anteprima o nel menu. L’anteprima mostra il primo indirizzo e quanti altri ce ne sono. Copylatch copia fino a 20 link diversi, uno per riga, senza aprirli. Scarta gli indirizzi con credenziali di accesso. Un link come `https://example.org/?password=orchid7` viene salvato in chiaro, come se lo avessi copiato. Se disattivi **Riconosci il testo per cercarlo e copiarlo**, si ferma anche la lettura dei codici QR. Le immagini già lette restano come sono.
 - **Filtra** per testo, immagini, link e file, oppure con `app:safari` e `tipo:immagini` nella ricerca.
 - **Cerca per giorno:** il calendario in fondo alla ricerca ha un menu con oggi, ieri, gli ultimi 7 e gli ultimi 30 giorni. Puoi anche scrivere una data, come `data:24/12`, e aggiungere altre parole.
 - **Testi tuoi:** con ⌘N ne scrivi uno nuovo, come una risposta che mandi spesso. Se vuoi gli dai un nome, e resta tra gli elementi fissati, pronto da incollare.

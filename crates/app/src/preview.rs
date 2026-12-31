@@ -439,7 +439,14 @@ impl Preview {
         let mtm = target.mtm();
         let panel = main.frame();
         let (facts, actions, pixels) = match &what {
-            Subject::One(clip) => (facts(clip), actions(clip, target), self.pixels(clip)),
+            Subject::One(clip) => {
+                let codes = if clip.kind == Kind::Image && clip.hidden.is_none() {
+                    app().store().codes(clip.id).ok().flatten()
+                } else {
+                    None
+                };
+                (facts(clip, codes.as_deref()), actions(clip, target, codes.is_some()), self.pixels(clip))
+            }
             Subject::Several(several) => (Vec::new(), several.actions(), None),
         };
         // The last fact leaves some room of its own, and the list of several clips does not.
@@ -1188,7 +1195,7 @@ fn time_left(hidden: &Hidden) -> String {
     (tr().minutes)(views::minutes_left(hidden))
 }
 
-fn facts(c: &Clip) -> Vec<(&'static str, String)> {
+fn facts(c: &Clip, codes: Option<&str>) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     if let Some(app) = &c.app_name {
         out.push((tr().app, app.clone()));
@@ -1201,6 +1208,13 @@ fn facts(c: &Clip) -> Vec<(&'static str, String)> {
         // The last one: `count_down` looks for it there.
         out.push((tr().time_left, time_left(hidden)));
         return out;
+    }
+    if let Some(codes) = codes {
+        let mut lines = codes.lines();
+        if let Some(first) = lines.next() {
+            let more = lines.count();
+            out.push((tr().qr_code, if more == 0 { first.into() } else { format!("{first} + {more}") }));
+        }
     }
     if c.copies > 1 {
         out.push((tr().first_time, views::full_date(c.first_at)));
@@ -1215,7 +1229,7 @@ fn facts(c: &Clip) -> Vec<(&'static str, String)> {
     out
 }
 
-fn actions(c: &Clip, panel: &Panel) -> Vec<(String, Sel)> {
+fn actions(c: &Clip, panel: &Panel, has_codes: bool) -> Vec<(String, Sel)> {
     if c.hidden.is_some() {
         let show = if panel.reveals(c.id) { tr().hide } else { tr().show };
         return vec![(show.into(), panel.turns_hidden(c.id)), (tr().keep.into(), sel!(keepClip:))];
@@ -1229,6 +1243,9 @@ fn actions(c: &Clip, panel: &Panel) -> Vec<(String, Sel)> {
             out.push((tr().save, sel!(saveClip:)));
             if app().store().has_image_text(c.id).unwrap_or(false) {
                 out.push((tr().copy_text, sel!(copyImageText:)));
+            }
+            if has_codes {
+                out.push((tr().copy_link, sel!(copyCode:)));
             }
         }
         _ if app().has_format(c) => {

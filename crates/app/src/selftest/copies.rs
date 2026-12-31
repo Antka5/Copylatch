@@ -158,12 +158,15 @@ pub(super) fn behaviour(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path)
     check!("choosing closes the panel and pastes", app().with_panel(|_| ()).is_none() && app().times_pasted() == 1);
     look_at_board(mtm, "Notes");
     check!("our own copy is not stored again", titles("").len() == 4);
+    // Nothing can be chosen while ⌘V is still to be pressed. On a busy Mac that is not soon.
+    check!("⌘V is pressed", wait(mtm, &|| !app().is_pasting()));
 
     app().open_panel(false);
     spin(mtm, 0.1);
     press(mtm, 36, "\r", none);
     let rich = board.dataForType(&NSString::from_str(uti::HTML)).map(|d| d.to_vec());
     check!("return keeps the formatting", rich.as_deref() == Some(&html[..]));
+    check!("and ⌘V is pressed again", wait(mtm, &|| !app().is_pasting()));
 
     app().open_panel(false);
     spin(mtm, 0.1);
@@ -192,6 +195,7 @@ pub(super) fn behaviour(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path)
     check!("escape closes", app().with_panel(|_| ()).is_none());
 
     let files = app().store().rows(&Query::default(), Some(Kind::File)).expect("rows")[0].id;
+    check!("nothing is waiting to be pasted", wait(mtm, &|| !app().is_pasting()));
     app().use_clip(files, false, true);
     let back: Vec<String> = board
         .pasteboardItems()

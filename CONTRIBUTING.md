@@ -124,7 +124,7 @@ Corrections from native speakers are very welcome. You can edit the file of your
 
 Record the version when a review is confirmed. Ask permission before naming a reviewer.
 
-To add a language, follow the steps at the top of `crates/app/src/strings/en.rs`. Add the localized search terms and days in `crates/core/src/query.rs` and register the bundle language in `Info.plist`. For a new script or region of an existing language, update `Language::from_tag` and test both direct matches and fallback to the next preferred language. Traditional Chinese needs coverage for `zh-TW`, `zh-HK` and `zh-Hant`.
+To add a language, follow the steps at the top of `crates/app/src/strings/en.rs`. Add the localized search terms and days in `crates/core/src/query.rs` and register the bundle language in `Info.plist`. Add its Services menu title in `crates/app/resources/lproj/<code>.lproj/ServicesMenu.strings`. For a new script or region of an existing language, update `Language::from_tag` and test both direct matches and fallback to the next preferred language. Traditional Chinese needs coverage for `zh-TW`, `zh-HK` and `zh-Hant`.
 
 Run the self-test with `--languages` to check layout and produce screenshots. Before merging a new language, someone who speaks it must read all its screenshots and the texts outside them, including VoiceOver and the Services menu if present. Machine translation can be a draft. It still needs a human review.
 

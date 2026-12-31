@@ -129,28 +129,7 @@ impl Store {
             tx.commit()?;
             return Ok(Inserted { id, new: false });
         }
-        let random: Vec<u8> = tx.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
-        // Not even how long it is.
-        tx.execute(
-            "INSERT INTO clips(kind, title, fingerprint, app_id, app_name, app_folded, first_at, last_at, bytes)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0)",
-            params![kind as i64, DOTS, [MARK, &random].concat(), c.app_id, c.app_name, folded, now],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute("INSERT INTO search VALUES(?1, '')", [id])?;
-        tx.execute(
-            "INSERT INTO held VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                &print[..],
-                clock + HELD_MS,
-                secret.sort == Sort::Card,
-                secret.tail,
-                secret.lines,
-                c.source_url
-            ],
-        )?;
-        fill_in(&tx, "held_reps", id, held.reps.iter())?;
+        let id = add_held(&tx, c, kind, secret, now, clock, &print)?;
         tx.commit()?;
         Ok(Inserted { id, new: true })
     }
@@ -273,6 +252,34 @@ impl Store {
         crate::store::fill(&self.db, id, &c)?;
         self.let_go(&[id])
     }
+}
+
+/// Adds a hidden clip: dots in the file, and all the rest in memory.
+pub(crate) fn add_held(
+    db: &Connection,
+    c: &Capture,
+    kind: Kind,
+    secret: &Secret,
+    now: i64,
+    clock: i64,
+    print: &[u8],
+) -> Result<i64> {
+    let folded = c.app_name.as_deref().map(text::fold);
+    let random: Vec<u8> = db.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
+    // Not even how long it is.
+    db.execute(
+        "INSERT INTO clips(kind, title, fingerprint, app_id, app_name, app_folded, first_at, last_at, bytes)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0)",
+        params![kind as i64, DOTS, [MARK, &random].concat(), c.app_id, c.app_name, folded, now],
+    )?;
+    let id = db.last_insert_rowid();
+    db.execute("INSERT INTO search VALUES(?1, '')", [id])?;
+    db.execute(
+        "INSERT INTO held VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, print, clock + HELD_MS, secret.sort == Sort::Card, secret.tail, secret.lines, c.source_url],
+    )?;
+    fill_in(db, "held_reps", id, to_hold(c).iter())?;
+    Ok(id)
 }
 
 /// Whether the text says all that there is to hide, and is enough to know the copy again. Not

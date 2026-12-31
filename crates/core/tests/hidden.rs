@@ -256,6 +256,31 @@ fn an_older_copy_does_not_take_a_hidden_clip_back() {
 }
 
 #[test]
+fn a_selected_key_already_hidden_stays_whole_and_longer() {
+    let dir = TempDir::new("selected");
+    let mut s = Store::open(&dir.history()).unwrap();
+    let id = hide(&mut s, &key(1), 5);
+    let whole = s.representations(id).unwrap();
+    let reps = vec![Representation { item: 0, uti: uti::TEXT.into(), data: key(1).into() }];
+    let (c, kind) = Capture { reps, ..Capture::default() }.normalize().unwrap();
+    let secret = secrets::find(&key(1)).unwrap();
+    let again = s.insert_selection(&c, kind, 9, Some((&secret, CLOCK + 60_000))).unwrap();
+    let clip = s.clip(id).unwrap().unwrap();
+    assert_eq!((again.id, again.new, clip.last_at, clip.copies), (id, false, 9, 2));
+    assert_eq!(clip.app_name.as_deref(), Some("Terminal"));
+    assert_eq!(clip.hidden.unwrap().until, CLOCK + 60_000 + HELD_MS);
+    assert_eq!(s.representations(id).unwrap(), whole);
+    assert!(!is_there(&dir.0, &key(1)));
+
+    // With the protection off it is an ordinary one, or it would go by itself without a word.
+    assert_eq!(s.insert_selection(&c, kind, 10, None).unwrap().id, id);
+    let clip = s.clip(id).unwrap().unwrap();
+    assert_eq!((clip.hidden, clip.title, clip.copies), (None, key(1), 3));
+    assert_eq!((clip.app_name.as_deref(), clip.source_url.as_deref()), (Some("Terminal"), Some(PAGE)));
+    assert_eq!((s.representations(id).unwrap(), ids(&s, "")), (whole, vec![id]));
+}
+
+#[test]
 fn a_key_next_to_a_known_text_is_hidden_too() {
     let dir = TempDir::new("next");
     let mut s = Store::open(&dir.history()).unwrap();

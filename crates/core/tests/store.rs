@@ -1871,6 +1871,38 @@ fn a_written_text_is_not_the_code_of_a_format() {
 }
 
 #[test]
+fn a_selected_text_takes_nothing_from_the_clip_that_has_it() {
+    let mut s = Store::in_memory().unwrap();
+    let reps = [(uti::TEXT, "uno"), (uti::HTML, "<b>uno</b>")];
+    let reps = reps.map(|(uti, data)| Representation { item: 0, uti: uti.into(), data: data.into() }).into();
+    let app = Some("Safari".to_string());
+    let source_url = Some("https://example.com/".to_string());
+    let (c, k) = Capture { reps, app_id: app.clone(), app_name: app, source_url }.normalize().unwrap();
+    let old = s.insert(&c, k, None, 1).unwrap().id;
+    s.set_pinned(old, true).unwrap();
+    s.set_name(old, "Mio").unwrap();
+    let (mut before, whole) = (s.clip(old).unwrap().unwrap(), s.representations(old).unwrap());
+    let selected = |t: &str| {
+        let reps = vec![Representation { item: 0, uti: uti::TEXT.into(), data: t.into() }];
+        Capture { reps, ..Capture::default() }.normalize().unwrap()
+    };
+    let (c, k) = selected("uno");
+    let again = s.insert_selection(&c, k, 2, None).unwrap();
+    (before.last_at, before.copies) = (2, 2);
+    assert_eq!((again.id, again.new), (old, false));
+    assert_eq!((s.clip(old).unwrap().unwrap(), s.representations(old).unwrap()), (before, whole));
+
+    // Nor from one that has it only as the code of its format.
+    let code = "<b>due</b>";
+    let html = add(&mut s, uti::HTML, code.as_bytes(), "Safari", 3);
+    let (c, k) = selected(code);
+    let new = s.insert_selection(&c, k, 4, None).unwrap();
+    assert!(new.new && s.is_formatted(html).unwrap());
+    assert_eq!(s.text(new.id, 100).unwrap().as_deref(), Some(code));
+    assert_eq!(s.insert_selection(&c, k, 5, None).unwrap().id, new.id);
+}
+
+#[test]
 fn changing_a_text_leaves_a_format_with_that_code() {
     let mut s = Store::in_memory().unwrap();
     let code = "<b>uno</b>";

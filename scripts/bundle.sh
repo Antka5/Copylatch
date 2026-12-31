@@ -37,6 +37,7 @@ fi
 
 sed "s/VERSION/$version/" crates/app/resources/Info.plist > "$app/Contents/Info.plist"
 cp crates/app/resources/Copylatch.icns "$app/Contents/Resources/"
+cp -R crates/app/resources/lproj/*.lproj "$app/Contents/Resources/"
 ./scripts/licenses.sh > "$app/Contents/Resources/Licenses.txt"
 plutil -lint -s "$app/Contents/Info.plist"
 

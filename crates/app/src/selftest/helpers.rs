@@ -461,6 +461,10 @@ pub(super) fn give(mtm: MainThreadMarker, args: &[String]) {
     };
     match kind.as_str() {
         "text" | "passing" => promise(&[uti::TEXT]),
+        "service format" => {
+            set(uti::TEXT, text.as_bytes());
+            promise(&[uti::RTF]);
+        }
         // The page comes late, and the text is there.
         "page" => {
             promise(&[uti::CHROMIUM_SOURCE]);

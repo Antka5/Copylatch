@@ -841,6 +841,13 @@ define_class!(
         #[unsafe(method(chipClicked:))]
         fn chip_clicked(&self, sender: &NSButton) { self.set_filter(sender.tag() as usize) }
 
+        #[unsafe(method(chooseType:))]
+        fn choose_type(&self, item: &NSMenuItem) {
+            self.ivars().filter.set(0);
+            self.mark_filter();
+            self.search_with(tr().types[item.tag() as usize], 0, |q| q.kind.is_some() || q.shape.is_some());
+        }
+
         #[unsafe(method(chooseDate:))]
         fn choose_date(&self, item: &NSMenuItem) { self.search_date(item.tag() as usize) }
 
@@ -926,8 +933,8 @@ define_class!(
         #[unsafe(method(openMenu:))]
         fn open_menu(&self, gear: &IconButton) { self.show_menu(gear, &app().gear_menu()) }
 
-        #[unsafe(method(openDays:))]
-        fn open_days(&self, calendar: &IconButton) { self.show_menu(calendar, &self.date_menu()) }
+        #[unsafe(method(openFilters:))]
+        fn open_filters(&self, filter_button: &IconButton) { self.show_menu(filter_button, &self.filter_menu()) }
 
         #[unsafe(method(pasteClip:))]
         fn paste_clip(&self, by: Option<&AnyObject>) { self.choose(by, |ids| app().use_clips(ids, false, true)) }
@@ -1364,11 +1371,12 @@ impl Panel {
         // SAFETY: the delegate is this object, which outlives its views.
         unsafe { v.search.setDelegate(Some(ProtocolObject::from_ref(self))) };
         page.addSubview(&v.search);
-        let calendar = views::icon_button(mtm, "calendar", tr().search_by_day, self, sel!(openDays:));
-        calendar.set_quiet();
-        calendar.setFrame(rect(WIDTH - Sizes::CALENDAR, bottom + 3.0, 26.0, 22.0));
-        calendar.setAutoresizingMask(Follow::ViewMinXMargin | Follow::ViewMinYMargin);
-        page.addSubview(&calendar);
+        let filter_button =
+            views::icon_button(mtm, "line.3.horizontal.decrease", tr().filter_and_sort, self, sel!(openFilters:));
+        filter_button.set_quiet();
+        filter_button.setFrame(rect(WIDTH - Sizes::FILTER_BUTTON, bottom + 3.0, 26.0, 22.0));
+        filter_button.setAutoresizingMask(Follow::ViewMinXMargin | Follow::ViewMinYMargin);
+        page.addSubview(&filter_button);
 
         let names = [tr().all, tr().text, tr().images, tr().links, tr().files];
         let (footers, notices) = (footer_texts(), [tr().did_delete, tr().did_pin].map(|done| several_clips(done, 100)));
@@ -1479,7 +1487,7 @@ impl Panel {
         page.addSubview(&v.hint);
         let gear = views::icon_button(mtm, "gearshape", tr().settings_and_more, self, sel!(openMenu:));
         let pause = views::icon_button(mtm, "pause.circle", "", self, sel!(togglePause:));
-        for b in [&gear, &pause, &calendar] {
+        for b in [&gear, &pause, &filter_button] {
             // As every menu does, theirs open when the button goes down. Then one can
             // keep it down, reach an item and let it go there.
             b.sendActionOn(NSEventMask::LeftMouseDown);
@@ -3831,34 +3839,37 @@ impl Panel {
         menu
     }
 
-    /// The menu of the calendar, with the days to choose from.
-    pub fn date_menu(&self) -> Retained<NSMenu> {
+    /// Days and types that can be typed in the search.
+    pub fn filter_menu(&self) -> Retained<NSMenu> {
         let mtm = self.mtm();
         let menu = NSMenu::new(mtm);
-        menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(tr().copied), mtm));
-        let days = [tr().today, tr().yesterday, tr().last_week, tr().last_month, tr().another_day];
-        for (i, title) in days.iter().enumerate() {
-            // SAFETY: the action exists on this class, and this object outlives its views.
-            let item = unsafe {
-                let item = NSMenuItem::initWithTitle_action_keyEquivalent(
-                    NSMenuItem::alloc(mtm),
-                    &NSString::from_str(title),
-                    Some(sel!(chooseDate:)),
-                    ns_string!(""),
-                );
-                item.setTarget(Some(self));
-                item
-            };
-            item.setTag(i as NSInteger);
-            menu.addItem(&item);
-        }
+        let t = tr();
+        let section = |heading: &str, titles: &[&str], action: Sel| {
+            menu.addItem(&NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(heading), mtm));
+            for (i, title) in titles.iter().enumerate() {
+                // SAFETY: the action exists on this class, and this object outlives its views.
+                let item = unsafe {
+                    let item = NSMenuItem::initWithTitle_action_keyEquivalent(
+                        NSMenuItem::alloc(mtm),
+                        &NSString::from_str(title),
+                        Some(action),
+                        ns_string!(""),
+                    );
+                    item.setTarget(Some(self));
+                    item
+                };
+                item.setTag(i as NSInteger);
+                menu.addItem(&item);
+            }
+        };
+        section(t.copied, &[t.today, t.yesterday, t.last_week, t.last_month, t.another_day], sel!(chooseDate:));
+        section(t.type_title, &[t.emails, t.colors, t.phones], sel!(chooseType:));
         menu
     }
 
     /// Types a date in the search, where it can be seen and changed, with room for a word
     /// after it. "Another day" is the date of today, selected to type over it.
     fn search_date(&self, index: usize) {
-        let search = &self.ivars().search;
         let (date, selected) = match tr().dates.get(index) {
             Some(date) => (date.to_string(), 0),
             None => {
@@ -3866,12 +3877,17 @@ impl Panel {
                 (format!("{}:{today}", key.unwrap_or_default()), today.len())
             }
         };
-        let typed = format!("{} ", Query::redated(&search.stringValue().to_string(), &date));
+        self.search_with(&date, selected, |q| q.days.is_some());
+    }
+
+    fn search_with(&self, word: &str, selected: usize, takes: impl Fn(&Query) -> bool) {
+        let search = &self.ivars().search;
+        let typed = format!("{} ", Query::with(&search.stringValue().to_string(), word, takes));
         search.setStringValue(&NSString::from_str(&typed));
         // Before the selection: it brings the keyboard back from a name being written.
         self.search();
         if let Some(e) = search.currentEditor() {
-            let until = if selected > 0 { &date } else { &typed };
+            let until = if selected > 0 { word } else { &typed };
             e.setSelectedRange(NSRange::new(until.encode_utf16().count() - selected, selected));
         }
     }
@@ -4385,13 +4401,13 @@ impl Panel {
     /// The buttons in the footer, from the right.
     #[cfg(feature = "self-test")]
     pub fn footer_buttons(&self) -> Vec<Retained<IconButton>> {
-        self.icon_buttons().filter(|b| b.action() != Some(sel!(openDays:))).collect()
+        self.icon_buttons().filter(|b| b.action() != Some(sel!(openFilters:))).collect()
     }
 
     /// The one at the end of the search.
     #[cfg(feature = "self-test")]
-    pub fn calendar(&self) -> Option<Retained<IconButton>> {
-        self.icon_buttons().find(|b| b.action() == Some(sel!(openDays:)))
+    pub fn filter_button(&self) -> Option<Retained<IconButton>> {
+        self.icon_buttons().find(|b| b.action() == Some(sel!(openFilters:)))
     }
 
     fn icon_buttons(&self) -> impl Iterator<Item = Retained<IconButton>> {

@@ -27,7 +27,12 @@ pub struct Strings {
     pub colon: &'static str,
 
     pub search: &'static str,
-    pub search_by_day: &'static str,
+    pub filter_and_sort: &'static str,
+    pub type_title: &'static str,
+    pub emails: &'static str,
+    pub colors: &'static str,
+    pub phones: &'static str,
+    pub types: [&'static str; 3],
     pub dates: [&'static str; 4],
     pub all: &'static str,
     pub text: &'static str,
@@ -655,6 +660,8 @@ mod tests {
     fn the_search_understands_its_own_menu() {
         let days = [Days::Ago(0), Days::Ago(1), Days::Last(7), Days::Last(30)].map(Some);
         for l in Language::ALL {
+            let types = ["type:email", "type:color", "type:phone"].map(Query::parse);
+            assert_eq!(l.strings().types.map(Query::parse), types, "{l:?}");
             assert_eq!(l.strings().dates.map(|d| Query::parse(d).days), days, "{l:?}");
         }
     }

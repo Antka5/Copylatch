@@ -1,7 +1,7 @@
 //! The rows of the list, and which of them a search leaves.
 
 use crate::store::{Row, STEPS, Store};
-use crate::{Kind, Query, query::Days};
+use crate::{Kind, Query, Shape, query::Days};
 use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, Error, Result, Rows, ToSql, ffi, params, params_from_iter};
@@ -44,10 +44,11 @@ impl Store {
         let _moment = self.db.unchecked_transaction()?;
         let kind = kind.or(q.kind);
         let rows = match (kind, &q.app, &q.days) {
-            (None, None, None) => self.all_rows()?,
+            (None, None, None) if q.shape.is_none() => self.all_rows()?,
             _ => self.filtered(q, kind)?,
         };
         meanwhile();
+        let rows = if let Some(shape) = q.shape { self.with_shape(rows, shape)? } else { rows };
         let rows = if q.terms.is_empty() { rows } else { self.with_words(rows, &q.terms)? };
         // The first is what Return uses without choosing. The pinned ones are right already.
         if let Some(first) = rows.iter().find(|r| !r.pinned) {
@@ -123,6 +124,9 @@ impl Store {
             sql.push_str(" AND instr(c.app_folded, ?) > 0");
             args.push(Box::new(app.clone()));
         }
+        if q.shape.is_some() {
+            sql.push_str(" AND c.kind < 2");
+        }
         if let Some(k) = kind {
             sql.push_str(" AND c.kind = ?");
             args.push(Box::new(k as i64));
@@ -145,6 +149,24 @@ impl Store {
             .prepare(&sql)?
             .query_map(params_from_iter(args), |r| Ok(Row { id: r.get(0)?, last_at: r.get(1)?, pinned: r.get(2)? }))?
             .collect()
+    }
+
+    /// Keep titles out of the sort in filtered. Read one at a time in table order.
+    fn with_shape(&self, mut rows: Vec<Row>, shape: Shape) -> Result<Vec<Row>> {
+        let mut order: Vec<usize> = (0..rows.len()).collect();
+        order.sort_unstable_by_key(|i| rows[*i].id);
+        let (Some(first), Some(last)) = (order.first(), order.last()) else { return Ok(rows) };
+        let mut st =
+            self.db.prepare_cached("SELECT id, title FROM clips NOT INDEXED WHERE id BETWEEN ?1 AND ?2 ORDER BY id")?;
+        let mut titles = Side::new(st.query([rows[*first].id, rows[*last].id])?)?;
+        let mut found = vec![false; rows.len()];
+        for i in order {
+            let bytes = titles.of(rows[i].id)?.ok_or_else(damage)?;
+            found[i] = shape.fits(std::str::from_utf8(bytes).map_err(|_| damage())?);
+        }
+        let mut found = found.into_iter();
+        rows.retain(|_| found.next() == Some(true));
+        Ok(rows)
     }
 
     /// Those that have all the words, in the same order. The texts, the names and what was read
@@ -413,6 +435,56 @@ mod tests {
         println!("{found} rows; searches with a large clip leaving {leaving}, while clearing {clearing}");
         assert!(found > 50_000 && leaving > 50 && clearing > 500);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn types_in_existing_history() {
+        let (dir, mut s) = few(&[
+            "a@example.org",
+            "mailto:b@example.org",
+            "a note",
+            "#fff",
+            "+39 333 1234567",
+            "3331234567",
+            "Anna <a@example.org>",
+            "2026-12-30",
+            "333-123-4567",
+            "1.200.000",
+            "x@localhost",
+            "a@example.org, b@example.org",
+        ]);
+        let capture = |uti: &str, data: &str| {
+            let reps = vec![Representation { item: 0, uti: uti.into(), data: data.into() }];
+            Capture { reps, app_name: Some("Notes".into()), ..Capture::default() }.normalize().unwrap()
+        };
+        let (file, kind) = capture(uti::FILE_URL, "file:///tmp/%23abc");
+        let file = s.insert(&file, kind, None, 13).unwrap().id;
+        assert_eq!(s.clip(file).unwrap().unwrap().title, "#abc");
+        let (hidden, kind) = capture(uti::TEXT, "hidden@example.org");
+        let secret = Secret { sort: Sort::Key, tail: None, lines: None };
+        s.insert_hidden(&hidden, kind, &secret, 14, 14, &[]).unwrap();
+        s.set_name(3, "name@example.org").unwrap();
+        s.set_pinned(1, true).unwrap();
+        let ids = |q: &str, chip| s.rows(&Query::parse(q), chip).unwrap().into_iter().map(|r| r.id).collect::<Vec<_>>();
+        for word in ["type:email", "type:color", "type:phone", "type:email example", "type:email app:notes"] {
+            let q = Query::parse(word);
+            let mut expected = old(&s, &q, None);
+            expected.retain(|r| {
+                let clip = s.clip(r.id).unwrap().unwrap();
+                matches!(clip.kind, Kind::Text | Kind::Link) && q.shape.unwrap().fits(&clip.title)
+            });
+            assert_eq!(s.rows(&q, None).unwrap(), expected);
+        }
+        assert_eq!(ids("type:email", None), [1, 2]);
+        assert_eq!(ids("tipo:colore", None), [4]);
+        assert_eq!(ids("type:color type:phone", None), [9, 5]);
+        assert_eq!(ids("type:email example", Some(Kind::Link)), [2]);
+        for kind in ["text", "image"] {
+            for q in [format!("type:{kind} type:email"), format!("type:email type:{kind}")] {
+                assert_eq!(ids(&q, None), ids("type:email", Query::parse(&format!("type:{kind}")).kind));
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn few(names: &[&str]) -> (std::path::PathBuf, Store) {

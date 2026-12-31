@@ -1,6 +1,6 @@
 //! The search language: free words plus `app:`, `type:` and `date:` filters.
 
-use crate::{Kind, text::fold};
+use crate::{Kind, Shape, text::fold};
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -10,6 +10,7 @@ pub struct Query {
     /// Folded part of the source app name.
     pub app: Option<String>,
     pub kind: Option<Kind>,
+    pub shape: Option<Shape>,
     pub days: Option<Days>,
 }
 
@@ -48,6 +49,10 @@ impl Query {
                             q.kind = Some(kind);
                             continue;
                         }
+                        if let Some((shape, _)) = SHAPES.iter().find(|(_, words)| words.contains(&value.as_str())) {
+                            q.shape = Some(*shape);
+                            continue;
+                        }
                     }
                     k if DATE.contains(&k) => {
                         if let Some(days) = days_named(&value).or_else(|| date(&value, month_first)) {
@@ -69,10 +74,10 @@ impl Query {
         q
     }
 
-    /// What was typed, with this date in place of the one it may already have.
-    pub fn redated(input: &str, date: &str) -> String {
-        let mut words = vec![date.to_string()];
-        words.extend(split(input).into_iter().filter(|w| Query::parse(w).days.is_none()));
+    /// Put a menu choice first, keeping quoted words and unrelated filters.
+    pub fn with(input: &str, word: &str, takes: impl Fn(&Query) -> bool) -> String {
+        let mut words = vec![word.to_string()];
+        words.extend(split(input).into_iter().filter(|w| !takes(&Query::parse(w))));
         words.join(" ")
     }
 }
@@ -94,6 +99,21 @@ const IMAGE: [&str; 17] = [
 const FILE: [&str; 16] = [
     "file", "files", "datei", "dateien", "archivo", "archivos", "fichier", "fichiers", "bestand", "bestanden",
     "plik", "pliki", "arquivo", "arquivos", "ファイル", "文件",
+];
+
+#[rustfmt::skip]
+const SHAPES: [(Shape, &[&str]); 3] = [
+    (Shape::Email, &[
+        "email", "emails", "e-mail", "e-mails", "correo", "correos", "courriel", "courriels", "メール", "邮箱",
+    ]),
+    (Shape::Color, &[
+        "color", "colors", "colour", "colours", "colore", "colori", "farbe", "farben", "colores", "couleur",
+        "couleurs", "cor", "cores", "kleur", "kleuren", "kolor", "kolory", "色", "颜色",
+    ]),
+    (Shape::Phone, &[
+        "phone", "phones", "telefono", "telefoni", "telefonos", "telefon", "telefony", "telephone", "telephones",
+        "telefone", "telefones", "telefoon", "telefoons", "電話", "电话",
+    ]),
 ];
 
 const DATE: [&str; 6] = ["date", "data", "datum", "fecha", "日付", "日期"];
@@ -178,6 +198,20 @@ mod tests {
     #[test]
     fn keywords_are_folded() {
         let types = TYPE.iter().chain(&TEXT).chain(&LINK).chain(&IMAGE).chain(&FILE);
+        let mut distinct: HashSet<_> = types.clone().copied().collect();
+        for (_, words) in SHAPES {
+            for &word in words {
+                assert_eq!(fold(word), word);
+                assert!(distinct.insert(word), "{word}");
+            }
+        }
+        assert_eq!(Query::parse("type:code").terms, ["type:code"]);
+        // As for "immagini": one or many is the same.
+        for (word, shape) in
+            [("tipo:colori", Shape::Color), ("type:emails", Shape::Email), ("tipo:Teléfonos", Shape::Phone)]
+        {
+            assert_eq!(Query::parse(word), Query { shape: Some(shape), ..Query::default() }, "{word}");
+        }
         for k in types.chain(&DATE).chain(&TODAY).chain(&YESTERDAY).chain(&WEEK).chain(&MONTH) {
             assert_eq!(fold(k), *k);
         }
@@ -251,8 +285,8 @@ mod tests {
 
     #[test]
     fn a_new_date_takes_the_place_of_the_old_one() {
-        assert_eq!(Query::redated("", "data:ieri"), "data:ieri");
-        assert_eq!(Query::redated("app:\"Google Chrome\" data:3/4 fattura", "data:ieri"), {
+        assert_eq!(Query::with("", "data:ieri", |q| q.days.is_some()), "data:ieri");
+        assert_eq!(Query::with("app:\"Google Chrome\" data:3/4 fattura", "data:ieri", |q| q.days.is_some()), {
             "data:ieri app:\"Google Chrome\" fattura"
         });
     }

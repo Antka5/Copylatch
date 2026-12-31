@@ -6,7 +6,12 @@ pub const STRINGS: Strings = Strings {
     colon: "：",
 
     search: "搜索，例如 app:safari",
-    search_by_day: "按日期搜索",
+    filter_and_sort: "筛选和排序",
+    type_title: "类型",
+    emails: "电子邮件地址",
+    colors: "颜色",
+    phones: "电话号码",
+    types: ["类型:邮箱", "类型:颜色", "类型:电话"],
     dates: ["日期:今天", "日期:昨天", "日期:周", "日期:月"],
     all: "全部",
     text: "文本",

@@ -8,7 +8,7 @@ pub const STRINGS: Strings = Strings {
     colon: ":",
 
     search: "Suchen, z. B. app:safari",
-    filter_and_sort: "Filtern und sortieren",
+    filter_and_sort: "Filtern",
     type_title: "Typ",
     emails: "E-Mail-Adressen",
     colors: "Farben",

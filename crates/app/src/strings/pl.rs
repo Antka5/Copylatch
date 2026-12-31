@@ -15,7 +15,7 @@ pub const STRINGS: Strings = Strings {
     colon: ":",
 
     search: "Szukaj, np. app:safari",
-    filter_and_sort: "Filtruj i sortuj",
+    filter_and_sort: "Filtruj",
     type_title: "Typ",
     emails: "Adresy e-mail",
     colors: "Kolory",

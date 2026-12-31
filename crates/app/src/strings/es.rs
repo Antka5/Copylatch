@@ -6,7 +6,7 @@ pub const STRINGS: Strings = Strings {
     colon: ":",
 
     search: "Buscar, o prueba app:safari",
-    filter_and_sort: "Filtrar y ordenar",
+    filter_and_sort: "Filtrar",
     type_title: "Tipo",
     emails: "Direcciones de correo electrónico",
     colors: "Colores",

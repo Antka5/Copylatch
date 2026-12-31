@@ -6,7 +6,7 @@ pub const STRINGS: Strings = Strings {
     colon: "：",
 
     search: "搜索，例如 app:safari",
-    filter_and_sort: "筛选和排序",
+    filter_and_sort: "筛选",
     type_title: "类型",
     emails: "电子邮件地址",
     colors: "颜色",

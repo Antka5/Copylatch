@@ -21,7 +21,8 @@ pub const STRINGS: Strings = Strings {
     // The panel. The five filters share one line. `app:` works in every language.
     search: "Search, or try app:safari",
     // The name of the filter button at the end of the search, which opens a menu.
-    filter_and_sort: "Filter and Sort",
+    // It says only "Filter" until the same menu can sort the list too.
+    filter_and_sort: "Filter",
     type_title: "Type",
     emails: "Email Addresses",
     colors: "Colors",

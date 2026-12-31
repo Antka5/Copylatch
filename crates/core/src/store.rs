@@ -15,10 +15,13 @@ use rusqlite::{Connection, MAIN_DB, OptionalExtension, Result, TransactionBehavi
 use std::cell::{Cell, RefCell};
 use std::ffi::OsStr;
 use std::fs::{OpenOptions, Permissions};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Full scans to calculate storage totals during an import.
+#[cfg(feature = "self-test")]
+pub static TOTALS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// How many times the list was read.
 #[cfg(feature = "self-test")]
 pub static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -90,6 +93,8 @@ CREATE TABLE texts(
 
 pub struct Store {
     pub(crate) db: Connection,
+    export_identity: Option<[(u64, u64); 2]>,
+    pub(crate) import_usage: Option<(u64, i64, i64)>,
     /// Whether what was deleted may still be in the log, because somebody was reading,
     /// now or in the last run.
     pub(crate) log_left: Cell<bool>,
@@ -336,8 +341,10 @@ impl Store {
         finding::index(&db);
         db.execute_batch(hidden::TABLES)?;
         db.set_prepared_statement_cache_capacity(12);
-        let store = Store {
+        let mut store = Store {
             db,
+            export_identity: None,
+            import_usage: None,
             log_left: Cell::new(true),
             previous_clear: Cell::default(),
             clearing: Cell::default(),
@@ -350,6 +357,7 @@ impl Store {
         store.resume_erasing()?;
         // Rows of dots from a crash. With a full disk or a locked file they go later.
         let _ = store.forget_hidden();
+        store.export_identity = store.snapshot_paths().and_then(|files| identity(&files).ok());
         Ok(store)
     }
 
@@ -399,6 +407,17 @@ impl Store {
                 return Ok(Inserted { id, new: false });
             }
             Some(id) => {
+                // A recopy keeps the original thumbnail, whose encoded length can differ.
+                let bytes = if kind == Kind::Image {
+                    let stored: u32 = tx.query_row(
+                        "SELECT COALESCE((SELECT length(png) FROM thumbs WHERE clip = ?1), 0)",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    bytes - thumb.map_or(0, |t| t.png.len()) + stored as usize
+                } else {
+                    bytes
+                };
                 tx.execute(
                     "UPDATE clips SET last_at = ?2, copies = copies + 1, bytes = ?3, app_id = ?4, app_name = ?5,
                      app_folded = ?6, source_url = COALESCE(?7, source_url) WHERE id = ?1",
@@ -713,6 +732,21 @@ impl Store {
         self.db.path().filter(|p| !p.is_empty()).map(PathBuf::from)
     }
 
+    fn snapshot_paths(&self) -> Option<[PathBuf; 2]> {
+        let db = self.file()?;
+        let log = with_end(&db, "-wal");
+        Some([db, log])
+    }
+
+    /// The paths SQLite opened must still name both original files.
+    pub fn export_files(&self) -> std::io::Result<[PathBuf; 2]> {
+        let paths = self.snapshot_paths().ok_or(std::io::ErrorKind::NotFound)?;
+        if Some(identity(&paths)?) != self.export_identity {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(paths)
+    }
+
     /// Whether an image was already read, even if nothing was in it.
     pub fn is_read(&self, id: i64) -> Result<bool> {
         self.db
@@ -910,6 +944,8 @@ impl Store {
 
     /// Clips stored and bytes they take.
     pub fn usage(&self) -> Result<(u64, u64)> {
+        #[cfg(feature = "self-test")]
+        TOTALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sql = format!("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM clips WHERE {}", self.there("clips"));
         self.db.query_row(&sql, [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)))
     }
@@ -1057,6 +1093,11 @@ pub(crate) fn remove_if_there(file: &Path) -> Result<()> {
 /// Another file in the same folder.
 pub(crate) fn sibling(path: &Path, name: &str) -> PathBuf {
     path.with_file_name(name)
+}
+
+fn identity(paths: &[PathBuf; 2]) -> std::io::Result<[(u64, u64); 2]> {
+    let [a, b] = paths.each_ref().map(|p| p.symlink_metadata().map(|m| (m.dev(), m.ino())));
+    Ok([a?, b?])
 }
 
 fn with_end(path: &Path, end: &str) -> PathBuf {

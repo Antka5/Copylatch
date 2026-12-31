@@ -504,11 +504,13 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
             }
         });
         let begin = std::time::Instant::now();
-        match job {
+        // Starting a transfer is an AppKit action too. Drain its temporary objects
+        // before measuring the next one, just as the real event loop does.
+        autoreleasepool(|_| match job {
             Maccy => app().imports().start(false),
             Save => app().exports().start(file.clone()),
             Load => app().imports().start_file(file.clone()),
-        }
+        });
         longest.set(begin.elapsed().as_secs_f64() * 1000.0);
         while (app().imports().is_running() || app().exports().is_running()) && start.elapsed().as_secs() < 120 {
             let turn = std::time::Instant::now();
@@ -561,20 +563,34 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     check!(format!("the main thread does not stop for {MAX_STOP_MS} ms in both"), stop < MAX_STOP_MS);
 
     let portable = |n, job, limit| {
-        let before = settled(mtm);
-        let (done, took) = measure(n, job);
-        let (peak, stop, after) = (most.get() - before, longest.get(), settled(mtm) - before);
-        println!(
-            "     history file {job:?}, {n} clips in {took:.1}s, before {before:.1} MB, peak {peak:+.1} MB, left {after:+.1} MB, longest stop {stop:.1} ms"
-        );
-        check!(format!("file of {n} clips, longest stop under {limit:.1} ms"), done && stop < limit);
-        if n == 1000 {
-            check!(
-                "file transfer stays within the import memory limit",
-                peak < MAX_IMPORT_MB && after < MAX_IMPORT_LEFT_MB
+        let mut before = settled(mtm);
+        let start = in_use();
+        let mut held = start;
+        for run in 1..=2 {
+            let (done, took) = measure(n, job);
+            let peak = most.get() - before;
+            let stop = longest.get();
+            let after = settled(mtm);
+            let used = in_use();
+            let left = used - start;
+            let growth = used - held;
+            println!(
+                "     history file {job:?}, {n} clips #{run} in {took:.1}s, footprint {before:.1} MB, peak {peak:+.1} MB, then {after:.1} MB, longest stop {stop:.1} ms"
             );
-        } else {
-            check!("large clips leave no copy behind", after < MAX_LARGE_COPY_MB);
+            println!(
+                "     in use before {held:.2} MB, then {used:.2} MB, {growth:+.2} MB this run, {left:+.2} MB overall"
+            );
+            check!(format!("file of {n} clips, longest stop under {limit:.1} ms"), done && stop < limit);
+            let (max_peak, max_left) =
+                if n == 2 { (4.0 * 95.0, MAX_LARGE_COPY_MB) } else { (MAX_IMPORT_MB, MAX_IMPORT_LEFT_MB) };
+            check!(format!("peak adds less than {max_peak} MB"), peak < max_peak);
+            // Footprint includes freed pages. Use it for the peak, live allocations for retention.
+            check!(format!("less than {max_left} MB left in use"), left < max_left);
+            if run == 2 {
+                check!(format!("under {MAX_GROWTH_MB} MB growth in use on repeat"), growth < MAX_GROWTH_MB);
+            }
+            before = after;
+            held = used;
         }
     };
     portable(1000, Save, MAX_STOP_MS);
@@ -609,6 +625,33 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     }
     portable(2, Save, MAX_STOP_MS);
     portable(2, Load, copy_ms * 1.3);
+
+    // Per-format allocations and per-step scans used to dwarf the actual data.
+    app().store().clear().unwrap();
+    let now = system::now();
+    for i in 0..5008 {
+        let reps = if i < 8 {
+            (0..20_000)
+                .map(|item| copylatch_core::Representation { item, uti: uti::TEXT.into(), data: vec![b'a' + i as u8] })
+                .collect()
+        } else {
+            vec![copylatch_core::Representation {
+                item: 0,
+                uti: uti::TEXT.into(),
+                data: format!("tiny {i}").into_bytes(),
+            }]
+        };
+        let c = copylatch_core::Capture { reps, ..Default::default() };
+        app().store_mut().insert(&c, copylatch_core::Kind::Text, None, now).unwrap();
+    }
+    app().open_settings();
+    let prefs = app().prefs().unwrap();
+    prefs.select_tab(2);
+    spin(mtm, 0.4);
+    portable(5008, Save, MAX_STOP_MS);
+    portable(5008, Load, MAX_STOP_MS);
+    prefs.select_tab(0);
+    prefs.window().close();
     std::fs::remove_file(&file).unwrap();
 }
 

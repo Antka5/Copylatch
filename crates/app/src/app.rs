@@ -1800,6 +1800,7 @@ impl App {
         if v.notified.get() == Some(id) {
             self.end_notification();
         }
+        self.imports().deleting(&[id]);
         v.to_erase.borrow_mut().insert(id);
         if self.is_pasting() {
             self.reap_after_paste();
@@ -2360,6 +2361,7 @@ impl App {
     /// Takes clips out of the list. They are erased once the panel has closed, and until
     /// then they can come back.
     pub fn delete(&self, ids: &[i64]) {
+        self.imports().deleting(ids);
         self.forget_notification(ids);
         if self.with_panel(|_| ()).is_none() {
             // Nowhere to undo it from.
@@ -2445,6 +2447,7 @@ impl App {
         self.collection_changed();
         // Also if the disk does not let us erase the rest.
         check("cannot forget the hidden clips", v.store.borrow().let_go(&ids));
+        self.imports().erasing(&ids);
         let gone = check("cannot delete a clip", v.store.borrow().erase_some(&ids))?;
         v.to_erase.borrow_mut().retain(|id| !ids[..gone].contains(id));
         // The settings say how much is in use, and may be open.
@@ -2526,9 +2529,13 @@ impl App {
             });
         };
         match last {
-            Undo::Deleted(ids) => bring_back(&ids, tr().did_restore),
+            Undo::Deleted(ids) => {
+                self.imports().restored(&ids);
+                bring_back(&ids, tr().did_restore);
+            }
             Undo::Pinned(ids) => bring_back(&ids, tr().did_unpin),
             Undo::Ignored { id, name, gone } => {
+                self.imports().restored(&gone);
                 let mut s = self.settings();
                 s.ignored_apps.retain(|a| *a != id);
                 self.apply(s);
@@ -2544,6 +2551,7 @@ impl App {
 
     /// Copied again or changed, a clip is not to be erased any more.
     pub fn not_deleted(&self, id: i64) {
+        self.imports().restored(&[id]);
         self.ivars().to_erase.borrow_mut().remove(&id);
         let mut undo = self.ivars().undo.borrow_mut();
         undo.retain_mut(|u| {
@@ -2738,6 +2746,7 @@ impl App {
         let deleted = self.deleted();
         gone.retain(|i| !deleted.contains(i));
         self.ignore_app(id);
+        self.imports().deleting(&gone);
         self.forget_notification(&gone);
         let changed = !gone.is_empty();
         let action = Undo::Ignored { id: id.into(), name: name.into(), gone };
@@ -3449,18 +3458,24 @@ impl App {
         self.ivars().store.borrow_mut()
     }
 
-    /// It has begun, has gone on or is `over`. Whoever is choosing a clip meanwhile finds the
-    /// others where they were.
-    pub fn import_changed(&self, over: bool) {
+    /// Whoever is choosing a clip meanwhile finds the others where they were.
+    pub fn import_step(&self) {
         self.with_panel(|p| {
-            if over || p.is_empty() {
+            if p.is_empty() {
                 p.reload()
             }
         });
-        self.refresh_transfers();
+    }
+
+    /// Refresh the storage total at the start and end, not after every hundred clips.
+    pub fn import_changed(&self, over: bool) {
         if over {
+            self.with_panel(Panel::reload);
             self.ivars().reader.look_again();
+        } else {
+            self.import_step();
         }
+        self.refresh_transfers();
     }
 
     // MARK: Menu bar

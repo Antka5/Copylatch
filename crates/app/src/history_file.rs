@@ -23,11 +23,12 @@ use objc2_foundation::{
 use std::{
     cell::RefCell,
     collections::HashSet,
-    ffi::{CString, c_void},
+    ffi::{CStr, CString, c_void},
     fs, io,
+    os::fd::AsRawFd,
     os::unix::{
         ffi::OsStrExt,
-        fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
     sync::{
@@ -126,51 +127,106 @@ pub fn alert(mtm: MainThreadMarker, o: &Outcome) -> Retained<NSAlert> {
     app::alert(mtm, title, &detail.join("\n"), None)
 }
 
-/// A crash can leave a clone. Never follow a link or remove unrelated files.
+// A copy of the directory, even with its marker, belongs to whoever made it.
+fn marker_name(opened: &fs::File) -> io::Result<CString> {
+    Ok(CString::new(format!(".copylatch-snapshot-{}", opened.metadata()?.ino()))?)
+}
+const DATABASE: &CStr = c"history.sqlite";
+const LOG: &CStr = c"history.sqlite-wal";
+
+fn directory(folder: &Path) -> io::Result<fs::File> {
+    fs::File::options().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW).open(folder)
+}
+
+fn still_here(folder: &Path, opened: &fs::File) -> io::Result<()> {
+    let a = opened.metadata()?;
+    let b = folder.symlink_metadata()?;
+    if (a.dev(), a.ino()) != (b.dev(), b.ino()) {
+        return Err(io::ErrorKind::NotFound.into());
+    }
+    Ok(())
+}
+
+/// Never remove a user's backup just because it has the same SQLite names.
 pub fn clean(dir: &Path) -> io::Result<()> {
-    use io::ErrorKind::{DirectoryNotEmpty, NotADirectory, NotFound};
     let folder = dir.join("Export");
-    match folder.symlink_metadata() {
-        Err(e) if e.kind() == NotFound => return Ok(()),
-        Err(e) => return Err(e),
-        Ok(m) if !m.is_dir() => return Err(NotADirectory.into()),
-        _ => {}
-    }
-    for name in ["history.sqlite", "history.sqlite-wal", "history.sqlite-shm"] {
-        if let Err(e) = fs::remove_file(folder.join(name))
-            && e.kind() != NotFound
-        {
-            return Err(e);
-        }
-    }
-    match fs::remove_dir(folder) {
-        Err(e) if matches!(e.kind(), DirectoryNotEmpty | NotFound) => Ok(()),
-        result => result,
+    match directory(&folder) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(opened) => remove_clone(&folder, &opened),
     }
 }
 
-/// No open/close of the live files here: that would drop SQLite's process locks.
-fn snapshot(dir: &Path) -> io::Result<()> {
-    clean(dir)?;
-    let folder = dir.join("Export");
-    if let Err(e) = fs::DirBuilder::new().mode(0o700).create(&folder) {
-        let m = folder.symlink_metadata()?;
-        if e.kind() != io::ErrorKind::AlreadyExists || !m.is_dir() || m.permissions().mode() & 0o077 != 0 {
-            return Err(e);
-        }
+fn remove_clone(folder: &Path, opened: &fs::File) -> io::Result<()> {
+    let fd = opened.as_raw_fd();
+    let name = marker_name(opened)?;
+    let mut marker = std::mem::MaybeUninit::uninit();
+    // SAFETY: fd stays open throughout. Every name is a single nul-terminated component.
+    if unsafe { libc::fstatat(fd, name.as_ptr(), marker.as_mut_ptr(), libc::AT_SYMLINK_NOFOLLOW) } != 0 {
+        let e = io::Error::last_os_error();
+        return if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) };
     }
-    for name in ["history.sqlite", "history.sqlite-wal"] {
-        let path = |dir: &Path| CString::new(dir.join(name).as_os_str().as_bytes());
-        let (from, to) = (path(dir)?, path(&folder)?);
-        // SAFETY: two distinct, nul-terminated paths valid for this call.
-        if unsafe { libc::clonefile(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+    // SAFETY: fstatat succeeded above.
+    let marker = unsafe { marker.assume_init() };
+    if marker.st_mode & libc::S_IFMT != libc::S_IFREG
+        || marker.st_size != 0
+        || marker.st_uid != opened.metadata()?.uid()
+    {
+        return Ok(());
+    }
+    for name in [DATABASE, LOG, c"history.sqlite-shm", &name] {
+        // SAFETY: unlinkat is relative to the same open directory, even if it moved.
+        if unsafe { libc::unlinkat(fd, name.as_ptr(), 0) } != 0 {
             let e = io::Error::last_os_error();
-            if e.kind() != io::ErrorKind::NotFound || !name.ends_with("-wal") {
+            if e.kind() != io::ErrorKind::NotFound {
                 return Err(e);
             }
         }
     }
-    Ok(())
+    still_here(folder, opened)?;
+    match fs::remove_dir(folder) {
+        Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
+        result => result,
+    }
+}
+
+pub(crate) fn new_snapshot(folder: &Path) -> io::Result<fs::File> {
+    fs::DirBuilder::new().mode(0o700).create(folder)?;
+    let opened = directory(folder)?;
+    if fs::read_dir(folder)?.next().is_some() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    still_here(folder, &opened)?;
+    let name = marker_name(&opened)?;
+    let fd = opened.as_raw_fd();
+    let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_CLOEXEC;
+    // SAFETY: openat creates a fresh file under the open directory.
+    let marker = unsafe { libc::openat(fd, name.as_ptr(), flags, 0o600 as libc::c_int) };
+    if marker < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: exclusive ownership of the descriptor returned by openat.
+    unsafe { libc::close(marker) };
+    Ok(opened)
+}
+
+/// No open/close of the live files here: that would drop SQLite's process locks.
+fn snapshot(dir: &Path, store: &Store) -> io::Result<fs::File> {
+    let sources = store.export_files()?;
+    clean(dir)?;
+    let folder = dir.join("Export");
+    let opened = new_snapshot(&folder)?;
+    let fd = opened.as_raw_fd();
+    for (from, to) in sources.iter().zip([DATABASE, LOG]) {
+        let from = CString::new(from.as_os_str().as_bytes())?;
+        // SAFETY: absolute source, open destination directory and two nul-terminated paths.
+        if unsafe { libc::clonefileat(libc::AT_FDCWD, from.as_ptr(), fd, to.as_ptr(), 0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    store.export_files()?;
+    still_here(&folder, &opened)?;
+    Ok(opened)
 }
 
 const GOING: u8 = 0;
@@ -192,6 +248,8 @@ extern "C" fn done(_: *mut c_void) {
     let export = app().exports();
     if export.receive() {
         app().refresh_transfers();
+        app().store().release_memory();
+        system::trim_memory();
         // Let the dispatch callback return before the modal alert.
         // SAFETY: a selector taking one object, defined on App.
         unsafe { app().performSelector_withObject_afterDelay(sel!(sayExport:), None, 0.0) };
@@ -209,17 +267,22 @@ impl Export {
         }
         let deleted = app().deleted();
         let dir = app().dir().to_owned();
-        if let Err(e) = snapshot(&dir) {
-            let _ = clean(&dir);
-            app().alert(&export_alert(app().main_thread(), &Err(reason(e))));
-            return;
-        }
+        let snapshot = snapshot(&dir, &app().store());
+        let opened = match snapshot {
+            Ok(f) => f,
+            Err(e) => {
+                let _ = clean(&dir);
+                app().alert(&export_alert(app().main_thread(), &Err(reason(e))));
+                return;
+            }
+        };
         let state = Arc::new(AtomicU8::new(GOING));
         let (send, result) = mpsc::channel();
         self.running.replace(Some(Running { state: state.clone(), result }));
         std::thread::spawn(move || {
-            let answer = autoreleasepool(|_| write(&dir.join("Export"), &to, &deleted, &state));
-            let _ = clean(&dir);
+            let folder = dir.join("Export");
+            let answer = autoreleasepool(|_| write(&folder, &opened, &to, &deleted, &state));
+            let _ = remove_clone(&folder, &opened);
             system::trim_memory();
             if send.send(answer).is_ok() {
                 system::on_main(done);
@@ -262,7 +325,7 @@ fn reason(e: io::Error) -> Option<String> {
     (e.kind() != io::ErrorKind::StorageFull).then(|| e.to_string())
 }
 
-fn write(folder: &Path, to: &Path, deleted: &HashSet<i64>, state: &AtomicU8) -> Answer {
+fn write(folder: &Path, opened: &fs::File, to: &Path, deleted: &HashSet<i64>, state: &AtomicU8) -> Answer {
     let url = NSURL::from_file_path(to).ok_or_else(|| Some(io::ErrorKind::InvalidInput.to_string()))?;
     let temp = NSFileManager::defaultManager()
         .URLForDirectory_inDomain_appropriateForURL_create_error(
@@ -280,6 +343,7 @@ fn write(folder: &Path, to: &Path, deleted: &HashSet<i64>, state: &AtomicU8) -> 
         if !go() {
             return Err(None);
         }
+        still_here(folder, opened).map_err(reason)?;
         let s = Store::open(&folder.join("history.sqlite")).map_err(|e| Some(e.to_string()))?;
         let size = s.usage().map_err(|e| Some(e.to_string()))?.1;
         if room(&partial).is_some_and(|free| free < size.saturating_add(100_000_000)) {
@@ -291,6 +355,7 @@ fn write(folder: &Path, to: &Path, deleted: &HashSet<i64>, state: &AtomicU8) -> 
             .map_err(|e| (e.sqlite_error_code() != Some(copylatch_core::store::FULL)).then(|| e.to_string()))?
             .ok_or(None)?;
         drop(s);
+        still_here(folder, opened).map_err(reason)?;
         #[cfg(feature = "self-test")]
         crate::selftest::history::hold_export(1);
         state.compare_exchange(GOING, PUBLISHING, SeqCst, SeqCst).map_err(|_| None)?;
@@ -322,10 +387,25 @@ fn cleanup_leaves_other_files_and_links_alone() {
     fs::write(&foreign, "mine").unwrap();
     symlink(&foreign, &link).unwrap();
     clean(&dir).unwrap();
+    let intact = ours.iter().all(|p| p.exists());
+    assert!(new_snapshot(&folder).is_err());
+    let marker =
+        folder.join(std::ffi::OsStr::from_bytes(marker_name(&directory(&folder).unwrap()).unwrap().as_bytes()));
+    fs::write(&marker, "").unwrap();
+    clean(&dir).unwrap();
+    assert!(intact, "unmarked backup was deleted");
     assert!(ours.iter().all(|p| !p.exists()) && link.is_symlink() && fs::read(&foreign).unwrap() == b"mine");
-    fs::remove_dir_all(&folder).unwrap();
+    // Swap the directory after opening it. The cleanup must stay with the original.
+    fs::write(&marker, "").unwrap();
+    fs::write(&ours[0], "clone").unwrap();
+    let opened = directory(&folder).unwrap();
+    let moved = dir.join("moved");
+    fs::rename(&folder, &moved).unwrap();
     fs::write(dir.join("history.sqlite"), "live").unwrap();
     symlink(&dir, &folder).unwrap();
+    assert!(remove_clone(&folder, &opened).is_err());
+    assert!(!moved.join("history.sqlite").exists() && dir.join("history.sqlite").exists());
+
     assert!(clean(&dir).is_err() && folder.is_symlink() && dir.join("history.sqlite").exists());
     fs::remove_dir_all(&dir).unwrap();
 }

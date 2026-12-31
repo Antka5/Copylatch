@@ -99,6 +99,21 @@ impl Store {
         format!("(({clips}.pin IS NOT NULL OR {clips}.id > {last}) AND {clips}.id <> {leaving})")
     }
 
+    /// A later deletion must win even if erasure finishes before its clip is read.
+    /// Only look ahead as far as the next erase step, while the fingerprints still exist.
+    pub fn remember_deletions(&self, ids: &[i64], deleted: &mut crate::maccy::Deletions) -> Result<()> {
+        let mut query = self.db.prepare_cached("SELECT fingerprint FROM clips WHERE id = ?1")?;
+        for id in ids.iter().take(CLIPS) {
+            if !deleted.before.contains(id)
+                && let Some(bytes) = query.query_row([id], |r| r.get::<_, Vec<u8>>(0)).optional()?
+                && let Ok(print) = <[u8; 32]>::try_from(bytes)
+            {
+                deleted.since.insert(print);
+            }
+        }
+        Ok(())
+    }
+
     /// Erases the first of these clips, as many as fit in a step, and returns how many are
     /// gone. It can be none, with a large one: it takes several steps by itself.
     pub fn erase_some(&self, ids: &[i64]) -> Result<usize> {

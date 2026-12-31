@@ -298,7 +298,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "Wyeksportować historię bez szyfrowania?",
     export_detail: "Każdy, kto ma ten plik, może odczytać wszystkie zawarte w nim elementy. Ukryte klucze i numery kart są pomijane. W przypadku skopiowanych plików zapisywane są tylko ich położenie oraz skopiowane wraz z nimi teksty lub obrazy.",
     exporting: "Eksportowanie…",
-    not_exported: |n| format!("Pominięto z powodu uszkodzenia lub zbyt dużego rozmiaru: {n}"),
+    not_exported: |n| format!("Brakujące lub niepełne z powodu uszkodzenia lub zbyt dużego rozmiaru: {n}"),
     history_not_exported: "Nie wyeksportowano historii",
     history_limits: "Ustawienia tego Maca określają, co zostanie zaimportowane. Aby wczytać resztę, zmień je i ponów import.",
     not_history: "Ten plik nie jest historią Copylatch",

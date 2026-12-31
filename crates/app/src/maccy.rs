@@ -9,7 +9,7 @@ use crate::incoming;
 use crate::strings::tr;
 use crate::{images, system, voice};
 use copylatch_core::history_file::{Flaw, HistoryFile};
-use copylatch_core::maccy::{Closed, Found, Left, Maccy, Next, Ready};
+use copylatch_core::maccy::{Closed, Deletions, Found, Left, Maccy, Next, Ready};
 use copylatch_core::{Kind, Retention, Settings, room};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::{MainThreadMarker, sel};
@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 const CLIPS: usize = 100;
+/// A longer list gets a step of its own, even when each item is just one byte.
+const FORMATS: usize = 2_000;
 /// What a step writes goes to the disk before the main thread does anything else, and a busy
 /// disk takes its time.
 const BYTES: usize = 2_000_000;
@@ -64,6 +66,7 @@ enum Step {
 
 struct Running {
     file: bool,
+    deleted: Deletions,
     steps: Receiver<Step>,
     /// Each step, as soon as it is taken: only then the next one is prepared.
     taken: Sender<()>,
@@ -120,6 +123,32 @@ impl Import {
         self.running.borrow().as_ref().is_some_and(|r| r.file)
     }
 
+    pub fn deleting(&self, ids: &[i64]) {
+        if let Some(r) = self.running.borrow_mut().as_mut().filter(|r| r.file) {
+            r.deleted.pending.extend(ids);
+        }
+    }
+
+    pub fn restored(&self, ids: &[i64]) {
+        if let Some(r) = self.running.borrow_mut().as_mut() {
+            for id in ids {
+                r.deleted.before.remove(id);
+                r.deleted.pending.remove(id);
+            }
+        }
+    }
+
+    pub fn erasing(&self, ids: &[i64]) {
+        let failed = self
+            .running
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|r| r.file && app().store().remember_deletions(ids, &mut r.deleted).is_err());
+        if failed {
+            self.finish(End::Stopped, Left::default());
+        }
+    }
+
     pub fn start_file(&self, path: PathBuf) {
         if !self.is_running() {
             self.begin(path, true, false);
@@ -128,7 +157,11 @@ impl Import {
 
     fn begin(&self, file: PathBuf, portable: bool, from_panel: bool) {
         let ((send, steps), (taken, was_taken)) = (channel(), channel());
-        self.running.replace(Some(Running { file: portable, steps, taken, new: 0, left: Left::default() }));
+        let mut deleted = Deletions::default();
+        if portable {
+            deleted.before = app().deleted();
+        }
+        self.running.replace(Some(Running { file: portable, deleted, steps, taken, new: 0, left: Left::default() }));
         self.from_panel.set(from_panel);
         let (settings, ours) = (app().settings(), app().history_file());
         std::thread::spawn(move || {
@@ -163,7 +196,11 @@ impl Import {
                 }
                 let settings = app().settings();
                 let (clips, left) = wanted(items, &settings, self.is_file());
-                let stored = app().store_mut().import(&clips, Retention::from(&settings).max_bytes);
+                let stored = {
+                    let running = self.running.borrow();
+                    let Some(r) = running.as_ref() else { return };
+                    app().store_mut().import_replacing(&clips, Retention::from(&settings).max_bytes, &r.deleted)
+                };
                 clips.into_iter().for_each(free);
                 match stored {
                     Ok((new, over, pinned)) => {
@@ -175,7 +212,7 @@ impl Import {
                             r.left.private += left.private;
                             r.left.unwanted += left.unwanted + over;
                         }
-                        app().import_changed(false);
+                        app().import_step();
                     }
                     Err(e) => {
                         eprintln!("copylatch: cannot import a clip: {e}");
@@ -194,9 +231,10 @@ impl Import {
         left.private += r.left.private;
         left.unwanted += r.left.unwanted;
         self.outcome.set(Some((Outcome { new: r.new, left, end }, r.file, self.from_panel.get())));
+        // The Settings total reads the table again. Release its pages too.
+        app().import_changed(true);
         app().store().release_memory();
         system::trim_memory();
-        app().import_changed(true);
         // Not from here: what comes to the main thread in this way waits for the alert.
         // SAFETY: the selector exists and takes one object argument.
         unsafe { app().performSelector_withObject_afterDelay(sel!(sayImport:), None, 0.0) };
@@ -285,11 +323,14 @@ fn read(file: &Path, ours: &Path, settings: &Settings, to: &Line, portable: bool
     let short = |size: u64| room(ours).is_some_and(|room| room < size.saturating_add(SPARE));
     let mut names = HashMap::new();
     let (mut step, mut bytes) = (Vec::new(), 0);
+    let (mut encoded, mut formats) = (0, 0);
     let mut give = |next| match next {
         // Before reading it, or a large one would be in memory besides two steps.
         Next::Soon(size) => {
-            let full = !step.is_empty() && (step.len() == CLIPS || bytes + size > BYTES);
+            encoded = size;
+            let full = !step.is_empty() && (step.len() == CLIPS || bytes + size > BYTES || formats >= FORMATS);
             if full {
+                formats = 0;
                 bytes = 0;
             }
             (!full || to.give(Step::Clips(std::mem::take(&mut step))))
@@ -297,7 +338,23 @@ fn read(file: &Path, ours: &Path, settings: &Settings, to: &Line, portable: bool
         }
         Next::Clip(found) => {
             let item = autoreleasepool(|_| prepare(*found, &mut names, portable));
-            bytes += item.clip.found().bytes();
+            let f = item.clip.found();
+            if portable {
+                let n = f.capture.reps.len();
+                // Include the vectors, format strings and allocator overhead for small blocks.
+                let size = encoded.max(f.bytes() + n * (size_of::<copylatch_core::Representation>() + 64));
+                if !step.is_empty() && (formats + n > FORMATS || bytes + size > BYTES) {
+                    if !to.give(Step::Clips(std::mem::take(&mut step))) {
+                        return false;
+                    }
+                    bytes = 0;
+                    formats = 0;
+                }
+                formats += n;
+                bytes += size;
+            } else {
+                bytes += f.bytes();
+            }
             step.push(item);
             true
         }

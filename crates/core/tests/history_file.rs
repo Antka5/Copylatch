@@ -93,7 +93,7 @@ fn there_and_back() {
     for step in ready.chunks(100) {
         dest.import(step, None).unwrap();
     }
-    assert_eq!(dest.import(&ready, None).unwrap(), (0, 0));
+    assert_eq!(dest.import(&ready, None).unwrap(), (0, 0, vec![]));
     assert_eq!(ids(&dest).len(), 114);
     for (from, to) in ids(&s).into_iter().zip(ids(&dest)) {
         let mut orig = s.clip(from).unwrap().unwrap();
@@ -256,4 +256,123 @@ fn a_new_pin_makes_room_in_the_same_step() {
         }
         assert_eq!(ids(&s).len(), 2);
     }
+}
+
+#[test]
+fn export_checks_secondary_formats_and_thumbnails() {
+    let dir = Folder::new("secondary");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    let id = add(&mut s, vec![rep(0, uti::TEXT, "plain"), rep(0, uti::HTML, "<b>plain</b>")], 40);
+    let png = Capture { reps: vec![rep(0, uti::PNG, "png")], ..Default::default() };
+    let thumb = copylatch_core::store::Thumbnail { png: vec![1; 100], width: 1, height: 1 };
+    s.insert(&png, copylatch_core::Kind::Image, Some(&thumb), 50).unwrap();
+    assert_eq!(dir.export(&s, &HashSet::new()).1, Exported { clips: 2, missing: 0 });
+    let regenerated = copylatch_core::store::Thumbnail { png: vec![2; 90], width: 1, height: 1 };
+    s.insert(&png, copylatch_core::Kind::Image, Some(&regenerated), 51).unwrap();
+    assert_eq!(s.clip(ids(&s)[0]).unwrap().unwrap().bytes, 103);
+    rusqlite::Connection::open(&path).unwrap().execute("DELETE FROM reps WHERE clip=? AND seq=1", [id]).unwrap();
+    let (bytes, result) = dir.export(&s, &HashSet::new());
+    assert_eq!(result, Exported { clips: 2, missing: 1 });
+    let (clips, _, good) = dir.read(&bytes);
+    assert!(good && clips.len() == 2 && clips[1].capture.reps == [rep(0, uti::TEXT, "plain")]);
+}
+
+#[test]
+fn recopied_images_from_091_keep_the_first_thumbnail_but_count_the_second() {
+    let dir = Folder::new("recopied");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    let png = Capture { reps: vec![rep(0, uti::PNG, "png")], ..Default::default() };
+    let first = copylatch_core::store::Thumbnail { png: vec![1; 100], width: 1, height: 1 };
+    let id = s.insert(&png, copylatch_core::Kind::Image, Some(&first), 50).unwrap().id;
+    let db = rusqlite::Connection::open(&path).unwrap();
+    for new_length in [90, 110, 0] {
+        // v0.9.1 Store::try_insert on a duplicate, with exactly the same image bytes.
+        db.execute("UPDATE clips SET last_at=51, copies=copies+1, bytes=?2 WHERE id=?1", [id, 3 + new_length]).unwrap();
+        assert_eq!(s.thumbnail(id).unwrap().unwrap(), first.png);
+        let (bytes, result) = dir.export(&s, &HashSet::new());
+        assert_eq!(result, Exported { clips: 1, missing: 0 });
+        let (clips, _, good) = dir.read(&bytes);
+        assert!(good && clips.len() == 1 && clips[0].capture.reps == png.reps);
+    }
+    db.execute("UPDATE clips SET bytes=0 WHERE id=?1", [id]).unwrap();
+    assert_eq!(dir.export(&s, &HashSet::new()).1, Exported { clips: 1, missing: 0 });
+    db.execute("UPDATE reps SET data=CAST('pngx' AS BLOB) WHERE clip=?1", [id]).unwrap();
+    assert_eq!(dir.export(&s, &HashSet::new()).1, Exported { clips: 0, missing: 1 });
+}
+
+#[test]
+fn a_missing_image_side_format_still_leaves_the_picture() {
+    let dir = Folder::new("picture");
+    let path = dir.0.join("history.sqlite");
+    let mut s = Store::open(&path).unwrap();
+    let id = add(&mut s, vec![rep(0, uti::PNG, "png"), rep(0, uti::URL, "https://example.org")], 50);
+    rusqlite::Connection::open(&path).unwrap().execute("DELETE FROM reps WHERE clip=? AND seq=1", [id]).unwrap();
+    let (bytes, result) = dir.export(&s, &HashSet::new());
+    assert_eq!(result, Exported { clips: 1, missing: 1 });
+    let (clips, _, good) = dir.read(&bytes);
+    assert!(good && clips.len() == 1 && clips[0].capture.reps == [rep(0, uti::PNG, "png")]);
+}
+
+#[test]
+fn older_html_must_be_restorable_as_stored_or_counted_missing() {
+    let dir = Folder::new("older");
+    for reps in [
+        vec![rep(0, uti::HTML, "<title>Diagram</title><img src=\"diagram.png\">")],
+        vec![rep(0, uti::TEXT, " "), rep(0, uti::HTML, "<!--(figma)-->Design")],
+    ] {
+        let mut s = Store::in_memory().unwrap();
+        let c = Capture { reps, ..Default::default() };
+        s.insert(&c, copylatch_core::Kind::Text, None, 1).unwrap();
+        let (bytes, count) = dir.export(&s, &HashSet::new());
+        let (clips, _, good) = dir.read(&bytes);
+        assert!(good && (count.missing == 1 || clips[0].capture.reps == c.reps));
+    }
+}
+
+#[test]
+fn a_long_password_page_is_still_private() {
+    let dir = Folder::new("page");
+    for n in [4096, 4097] {
+        let mut page = b"chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa/".to_vec();
+        page.resize(n, b'x');
+        let fields = [data(0, uti::TEXT, b"private"), piece(b"pin ", &[]), piece(b"page", &page)].concat();
+        let (clips, left, ok) = dir.read(&file(record(&fields)));
+        assert!(ok && clips.is_empty() && left.private == 1, "{n}");
+    }
+}
+
+#[test]
+fn imported_files_are_local_urls() {
+    let dir = Folder::new("urls");
+    let read = |url: &[u8]| dir.read(&file(record(&data(0, uti::FILE_URL, url))));
+    for url in [b"file:///.file/id=6572.123".as_slice(), b"file://localhost/tmp/a%20b"] {
+        assert!(read(url).2);
+    }
+    for url in [
+        b"https://example.org".as_slice(),
+        b"file:///tmp/\xff",
+        b"file:///tmp/a\0b",
+        b"file://elsewhere/tmp",
+        format!("file:///{}", "a".repeat(5000)).as_bytes(),
+    ] {
+        let (clips, _, ok) = read(url);
+        assert!(!ok && clips.is_empty());
+    }
+}
+
+#[test]
+fn import_room_tracks_our_writes_and_other_connections() {
+    let dir = Folder::new("totals");
+    let path = dir.0.join("history.sqlite");
+    let mut store = Store::open(&path).unwrap();
+    let ready = |text: &[u8]| -> Ready { dir.read(&file(record(&data(0, uti::TEXT, text)))).0.pop().unwrap().into() };
+    assert_eq!(store.import(&[ready(b"one")], Some(6)).unwrap(), (1, 0, vec![]));
+    let id = add(&mut store, vec![rep(0, uti::TEXT, "two")], 1);
+    assert_eq!(store.import(&[ready(b"new")], Some(6)).unwrap(), (0, 1, vec![]));
+    Store::open(&path).unwrap().set_pinned(id, true).unwrap();
+    assert_eq!(store.import(&[ready(b"new")], Some(6)).unwrap(), (1, 0, vec![]));
+    assert_eq!(store.import(&[ready(b"more")], None).unwrap(), (1, 0, vec![]));
+    assert_eq!(store.import(&[ready(b"last")], Some(10)).unwrap(), (0, 1, vec![]));
 }

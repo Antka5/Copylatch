@@ -290,7 +290,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "Esportare la cronologia senza cifratura?",
     export_detail: "Chiunque abbia il file può leggere tutti gli elementi. Le chiavi e i numeri di carta nascosti restano fuori. I file copiati non ci sono: solo dove si trovano, e il testo o l’immagine copiati insieme a loro.",
     exporting: "Esporto…",
-    not_exported: |n| format!("Non sono nel file, perché danneggiati o troppo grandi: {n}"),
+    not_exported: |n| format!("Elementi assenti o incompleti perché danneggiati o troppo grandi: {n}"),
     history_not_exported: "La cronologia non è stata esportata",
     history_limits: "Le impostazioni di questo Mac decidono che cosa entra. Per avere il resto, cambiale e importa di nuovo.",
     not_history: "Questo file non è una cronologia di Copylatch",

@@ -1,7 +1,7 @@
 //! A portable history. Only one clip at a time crosses the boundary, and only after
 //! checking the lengths, contents and checksum. The checksum detects damage, not authorship.
 use crate::{
-    Capture, Clip, Query, Representation, Store,
+    Capture, Clip, Kind, Representation, Store,
     classify::{is_image, is_web, keeps_passwords},
     maccy::{Found, Left, Next},
     rescue::is_same,
@@ -26,7 +26,9 @@ const NAME_OR_PAGE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Exported {
+    /// Records actually written, including those with a surviving subset of formats.
     pub clips: u64,
+    /// Clips omitted or incomplete. A partial record counts in both totals.
     pub missing: u64,
 }
 
@@ -44,20 +46,27 @@ impl Store {
         let mut out = BufWriter::new(file);
         let mut n = Exported::default();
         out.write_all(MAGIC).and_then(|_| out.write_all(&VERSION.to_le_bytes())).map_err(disk_error)?;
-        for row in self.rows(&Query::default(), None)? {
+        // The list indexes may omit a middle row even if their first and last are right.
+        let mut rows = self.db.prepare(&format!(
+            "SELECT id FROM clips NOT INDEXED WHERE {} ORDER BY pin IS NULL, pin, last_at DESC, id DESC",
+            self.there("clips")
+        ))?;
+        for id in rows.query_map([], |r| r.get::<_, i64>(0))? {
+            let id = id?;
             if !go_on() {
                 return Ok(None);
             }
-            if not.contains(&row.id) {
+            if not.contains(&id) {
                 continue;
             }
             if n.clips < CLIPS
-                && let Some((clip, c)) = self.for_export(row.id)?
+                && let Some((clip, c, whole)) = self.for_export(id)?
             {
                 let written = write_clip(&mut out, &clip, &c);
                 c.reps.into_iter().for_each(|r| free(r.data));
                 written.map_err(disk_error)?;
                 n.clips += 1;
+                n.missing += u64::from(!whole);
             } else {
                 n.missing += 1;
             }
@@ -70,26 +79,40 @@ impl Store {
         Ok(Some(n))
     }
 
-    fn for_export(&self, id: i64) -> rusqlite::Result<Option<(Clip, Capture)>> {
+    fn for_export(&self, id: i64) -> rusqlite::Result<Option<(Clip, Capture, bool)>> {
         let read = || {
             let Some(clip) = self.clip(id)? else { return Ok(None) };
-            let (count, size): (i64, i64) = self
+            let (count, size, thumb): (i64, i64, i64) = self
                 .db
-                .prepare_cached("SELECT count(*),coalesce(sum(length(data)),0) FROM reps WHERE clip=?1")?
-                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
-            if count == 0 || count > REPS as i64 || size > MAX_BYTES as i64 {
+                .prepare_cached(
+                    "SELECT count(*), coalesce(sum(length(data)), 0),
+                 coalesce((SELECT length(png) FROM thumbs WHERE clip = ?1), 0) FROM reps WHERE clip = ?1",
+                )?
+                .query_row([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            if !(1..=REPS as i64).contains(&count) || size > MAX_BYTES as i64 {
                 return Ok(None);
             }
+            // Older versions could keep title-only HTML or Figma's blank plain text.
+            // Never promise a complete backup when reading it would change the clip.
             let c = Capture { reps: self.representations(id)?, ..Default::default() };
+            let Some((c, kind)) = c.normalize() else { return Ok(None) };
+            if c.reps.len() != count as usize || kind != clip.kind {
+                return Ok(None);
+            }
             let known: Vec<u8> =
                 self.db.prepare_cached("SELECT fingerprint FROM clips WHERE id=?1")?.query_row([id], |r| r.get(0))?;
+            let print = c.fingerprint(clip.kind);
             let mut types = HashSet::new();
-            if c.reps.iter().any(|r| !uti::STORED.contains(&r.uti.as_str()) || !types.insert((r.item, &r.uti)))
-                || !is_same(&c, &[c.fingerprint(clip.kind), c.written_fingerprint()], &known)
+            if c.reps.iter().any(|r| invalid_file(r) || !types.insert((r.item, &r.uti)))
+                || !is_same(&c, &[print, c.written_fingerprint()], &known)
             {
                 return Ok(None);
             }
-            Ok(Some((clip, c)))
+            // Older versions kept the first thumbnail on a recopy but counted the new one.
+            // Trust the actual image fingerprint here, never the pre-0.4 multi-item fallback.
+            let recopy = clip.kind == Kind::Image && clip.copies > 1 && known == print;
+            let whole = recopy || size.checked_add(thumb) == Some(clip.bytes as i64);
+            Ok(Some((clip, c, whole)))
         };
         match read() {
             Err(e) if crate::store::is_damage(&e) => Ok(None),
@@ -310,6 +333,7 @@ fn parse(
                 let page = &tag == b"page";
                 let limit = if page || &tag == b"name" { NAME_OR_PAGE } else { SHORT };
                 if field.0 > limit {
+                    private |= page;
                     field.skip(input)?;
                     continue;
                 }
@@ -359,6 +383,9 @@ fn parse(
                     field.skip(input)?;
                     continue;
                 }
+                if uti == uti::FILE_URL && field.0 > NAME_OR_PAGE {
+                    return Err(bad());
+                }
                 let mut data = vec![0; field.0 as usize];
                 input.read_exact(&mut data)?;
                 if !is_image(&uti) || known(&data) {
@@ -370,6 +397,9 @@ fn parse(
     }
     if private {
         return Ok(None);
+    }
+    if capture.reps.iter().any(invalid_file) {
+        return Err(bad());
     }
     let (first, last, copies) = time.ok_or_else(bad)?;
     let last_at = last.clamp(1, now);
@@ -384,4 +414,19 @@ fn parse(
         pinned,
         name,
     })))
+}
+
+/// Local file URLs, including Finder's file:///.file/id=... references.
+fn invalid_file(r: &Representation) -> bool {
+    if r.uti != uti::FILE_URL {
+        return false;
+    }
+    let Ok(s) = std::str::from_utf8(&r.data) else { return true };
+    let Some((scheme, rest)) = s.split_once("://") else { return true };
+    let Some((host, _)) = rest.split_once('/') else { return true };
+    s.len() > NAME_OR_PAGE as usize
+        || !scheme.eq_ignore_ascii_case("file")
+        || !(host.is_empty() || host.eq_ignore_ascii_case("localhost"))
+        || s.chars().any(char::is_control)
+        || s.contains("%00")
 }

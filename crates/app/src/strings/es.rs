@@ -286,7 +286,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "¿Exportar el historial sin cifrar?",
     export_detail: "Cualquiera que tenga el archivo podrá leer todos los elementos. Se excluyen las claves y los números de tarjeta ocultos. De los archivos copiados solo se guarda la ubicación y cualquier texto o imagen que se haya copiado con ellos.",
     exporting: "Exportando…",
-    not_exported: |n| format!("Elementos excluidos por daños o tamaño excesivo: {n}"),
+    not_exported: |n| format!("Elementos ausentes o incompletos por daños o tamaño excesivo: {n}"),
     history_not_exported: "No se ha exportado el historial",
     history_limits: "Los ajustes de este Mac determinan qué se importa. Cámbialos y vuelve a importar para incluir el resto.",
     not_history: "Este archivo no es un historial de Copylatch",

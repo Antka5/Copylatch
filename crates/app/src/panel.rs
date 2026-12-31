@@ -430,7 +430,7 @@ fn icon_of(clip: &copylatch_core::Clip) -> IconOf {
 fn file_type(url: &str) -> &str {
     let name = url.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     match name.rsplit_once('.') {
-        Some((before, extension)) if !before.is_empty() => extension,
+        Some((before, extension)) if !before.is_empty() && extension.len() <= 64 => extension,
         _ if url.ends_with('/') => "public.folder",
         _ => "public.data",
     }
@@ -4525,6 +4525,7 @@ mod tests {
         assert_eq!(file_type("file:///Users/me.you/Pictures/"), "public.folder");
         assert_eq!(file_type("file:///Applications/Safari.app/"), "app");
         assert_eq!(file_type(""), "public.data");
+        assert_eq!(file_type(&format!("file:///tmp/a.{}", "x".repeat(4096))), "public.data");
     }
 
     #[test]

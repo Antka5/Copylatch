@@ -288,7 +288,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "履歴を暗号化せずに書き出しますか？",
     export_detail: "ファイルを持っている人は中のすべての項目を読めます。非表示のキーとカード番号は含まれません。コピーしたファイルについては、保存場所と一緒にコピーしたテキストや画像だけが含まれます。",
     exporting: "書き出し中…",
-    not_exported: |n| format!("破損またはサイズ超過のため除外された項目数：{n}"),
+    not_exported: |n| format!("破損またはサイズ超過のため未収録または不完全な項目数：{n}"),
     history_not_exported: "履歴を書き出せませんでした",
     history_limits: "読み込む項目はこのMacの設定によって決まります。残りの項目を読み込むには、設定を変更して再度読み込んでください。",
     not_history: "このファイルはCopylatchの履歴ではありません",

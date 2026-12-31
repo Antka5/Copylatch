@@ -296,7 +296,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "Verlauf unverschlüsselt exportieren?",
     export_detail: "Alle, die die Datei haben, können jeden Eintrag darin lesen. Verborgene Schlüssel und Kartennummern bleiben außen vor. Von kopierten Dateien werden nur der Speicherort und mitkopierte Texte oder Bilder gesichert.",
     exporting: "Exportieren…",
-    not_exported: |n| format!("Wegen Schäden oder Übergröße nicht in der Datei: {n}"),
+    not_exported: |n| format!("Wegen Schäden oder Übergröße fehlend oder unvollständig: {n}"),
     history_not_exported: "Der Verlauf wurde nicht exportiert",
     history_limits: "Die Einstellungen dieses Mac bestimmen, was importiert wird. Ändere sie und importiere erneut, um den Rest zu übernehmen.",
     not_history: "Diese Datei ist kein Copylatch-Verlauf",

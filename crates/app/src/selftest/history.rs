@@ -1400,7 +1400,7 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     let t = tr();
     let path = dir.join("saved.copylatch");
     let temp = dir.join("Export");
-    fs::create_dir(&temp).unwrap();
+    crate::history_file::new_snapshot(&temp).unwrap();
     fs::write(temp.join("history.sqlite"), "old").unwrap();
     app().clear();
     check!("clear removes an abandoned clone", !temp.exists());
@@ -1643,7 +1643,7 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     load();
     check!("import both files", said(&(t.imported)(2)));
     let ids: Vec<_> = app().store().rows(&Query::default(), None).unwrap().iter().map(|r| r.id).collect();
-    let all = app().together(&ids).unwrap();
+    let all = app().together(&ids, copylatch_core::several::Separator::NewLine).unwrap();
     use crate::pasteboard::{Give, write};
     check!("both files go on the private board", write(board, &all, Give::Whole, false));
     let urls: Vec<_> = board
@@ -1654,6 +1654,183 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         .map(|s| s.to_string())
         .collect();
     check!("the two files paste in order", urls == ["file:///tmp/two", "file:///tmp/one"]);
+    app().clear();
+    app().finish_erasing();
+    // The path originally handed to SQLite can point elsewhere by the time we save.
+    let link = dir.join("link.sqlite");
+    let real = dir.join("far/real.sqlite");
+    fs::create_dir(dir.join("far")).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let original = std::mem::replace(&mut *app().store_mut(), Store::open(&link).unwrap());
+    put(vec![rep(0, uti::TEXT, b"still in the log".to_vec())], now);
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(dir.join("history.sqlite"), &link).unwrap();
+    app().apply(Settings { clear_on_quit: true, ..Settings::default() });
+    save();
+    quit(mtm);
+    check!(
+        "quit saved the open database and its own log",
+        fs::read(&path).unwrap().windows(16).any(|s| s == b"still in the log") && titles("").is_empty()
+    );
+    app().apply(Settings::default());
+    let moved = real.with_extension("old");
+    fs::rename(&real, &moved).unwrap();
+    fs::write(&real, b"another file").unwrap();
+    ALERTS.take();
+    save();
+    check!(
+        "a replaced database fails before export",
+        !app().exports().is_running() && ALERTS.take() == [t.history_not_exported]
+    );
+    app().exports().finish();
+    fs::rename(&moved, &real).unwrap();
+    *app().store_mut() = original;
+    app().clear();
+    app().finish_erasing();
+    for i in 1..=4 {
+        put(vec![rep(0, uti::TEXT, format!("middle {i}").into_bytes())], now + i);
+    }
+    meddle(dir, "PRAGMA writable_schema=ON;
+        UPDATE sqlite_schema SET sql='CREATE INDEX clips_by_time ON clips(last_at) WHERE title <> ''middle 2''' WHERE name='clips_by_time';
+        PRAGMA writable_schema=RESET; REINDEX clips_by_time;
+        PRAGMA writable_schema=ON; UPDATE sqlite_schema SET sql='CREATE INDEX clips_by_time ON clips(last_at)' WHERE name='clips_by_time'; PRAGMA writable_schema=RESET;");
+    app().apply(Settings { clear_on_quit: true, ..Settings::default() });
+    save();
+    meddle(dir, "REINDEX clips_by_time");
+    quit(mtm);
+    app().open_history_again();
+    check!(
+        "the middle row survives a wrong date index and quit",
+        titles("").is_empty() && fs::read(&path).unwrap().windows(8).any(|s| s == b"middle 2")
+    );
+    app().apply(Settings::default());
+    app().clear();
+    app().finish_erasing();
+
+    let earlier = put(vec![rep(0, uti::TEXT, b"earlier".to_vec())], now);
+    let later = put(vec![rep(0, uti::TEXT, b"later".to_vec())], now);
+    app().store().set_pinned(earlier, true).unwrap();
+    save();
+    check!("backup before individual deletions", app().exports().finish());
+    unpin_all();
+    meddle(dir, "CREATE TRIGGER held_delete BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT,'held'); END;");
+    app().delete(&[earlier]);
+    STEPS.store(0, Relaxed);
+    load();
+    app().delete(&[later]);
+    check!("both deletions really are pending", app().deleted().len() == 2);
+    meddle(dir, "DROP TRIGGER held_delete");
+    STEPS.store(u32::MAX, Relaxed);
+    let told = said(&(t.imported)(1));
+    app().finish_erasing();
+    // The failed DELETE put the next retry ten minutes away. Leave later steps a fresh clock.
+    app().set_erase_due();
+    app().open_history_again();
+    check!(
+        "only the deletion before import is restored",
+        told && titles("") == ["earlier"] && app().store().clip(newest()).unwrap().unwrap().pinned
+    );
+    unpin_all();
+    app().clear();
+    app().finish_erasing();
+
+    let gone = put(vec![rep(0, uti::TEXT, b"gone".to_vec())], now);
+    save();
+    check!("backup before a later deletion", app().exports().finish());
+    STEPS.store(0, Relaxed);
+    load();
+    app().delete(&[gone]);
+    app().finish_erasing();
+    check!("later deletion finished before import", app().store().clip(gone).unwrap().is_none());
+    STEPS.store(u32::MAX, Relaxed);
+    check!("finished deletion stays deleted", said(t.nothing_new) && titles("").is_empty());
+    app().clear();
+    app().finish_erasing();
+
+    // Nor may a pin in the file keep a clip that was to go once it was pasted.
+    let once = put(vec![rep(0, uti::TEXT, b"once".to_vec())], now);
+    app().store().set_pinned(once, true).unwrap();
+    save();
+    check!("backup before a paste that deletes", app().exports().finish());
+    unpin_all();
+    STEPS.store(0, Relaxed);
+    load();
+    check!("pasted and to be deleted", app().use_and_delete(once, false) && app().deleted().contains(&once));
+    STEPS.store(u32::MAX, Relaxed);
+    let told = said(t.nothing_new);
+    app().finish_erasing();
+    check!("what is deleted after a paste stays deleted", told && titles("").is_empty());
+    unpin_all();
+    app().clear();
+    app().finish_erasing();
+
+    // A pin in the file must not rescue a confirmed deletion waiting behind another batch.
+    for by_app in [true, false] {
+        let id = put(vec![rep(0, uti::TEXT, b"oldest".to_vec())], now);
+        app().store().set_pinned(id, true).unwrap();
+        save();
+        check!("saved the old pin", app().exports().finish());
+        unpin_all();
+        for i in 0..100 {
+            put(vec![rep(0, uti::TEXT, format!("more {i}").into_bytes())], now);
+        }
+        meddle(dir, "UPDATE clips SET app_id='test.notes'");
+        let chosen =
+            if by_app { app().store().last_from("test.notes") } else { app().store().lately(now, now) }.unwrap();
+        check!("two deletion batches", chosen.len() == 101);
+        STEPS.store(0, Relaxed);
+        load();
+        meddle(dir, "CREATE TRIGGER blocked BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT,'held'); END;");
+        super::DELETION.set(true);
+        app().ask_deletion(chosen, |_| Some(question(mtm)));
+        ALERTS.take();
+        STEPS.store(u32::MAX, Relaxed);
+        let done = said(t.nothing_new);
+        meddle(dir, "DROP TRIGGER blocked");
+        app().finish_erasing();
+        app().set_erase_due();
+        check!(format!("confirmed deletion beats a pin in a file, by app {by_app}"), done && titles("").is_empty());
+        unpin_all();
+        app().clear();
+        app().finish_erasing();
+    }
+
+    // A clip may have thousands of small formats even when the data alone is tiny.
+    for i in 0..4 {
+        put((0..20_000).map(|item| rep(item, uti::TEXT, vec![b'a' + i])).collect(), now);
+    }
+    save();
+    check!("saved four long lists", app().exports().finish());
+    app().clear();
+    app().finish_erasing();
+    GIVEN.store(0, Relaxed);
+    load();
+    check!("one long list per step", said(&(t.imported)(4)) && GIVEN.load(Relaxed) == 5);
+    app().clear();
+    app().finish_erasing();
+
+    for i in 0..1000 {
+        put(vec![rep(0, uti::TEXT, format!("tiny {i}").into_bytes())], now);
+    }
+    save();
+    check!("saved tiny clips", app().exports().finish());
+    app().clear();
+    app().finish_erasing();
+    app().open_settings();
+    let prefs = app().prefs().unwrap();
+    prefs.select_tab(2);
+    spin(mtm, 0.4);
+    let totals = &copylatch_core::store::TOTALS;
+    totals.store(0, Relaxed);
+    load();
+    let all = said(&(t.imported)(1000));
+    check!(
+        format!("no table scan per step with settings open ({})", totals.load(Relaxed)),
+        all && totals.load(Relaxed) <= 4
+    );
+    prefs.select_tab(0);
+    prefs.window().close();
+    spin(mtm, 0.1);
     app().clear();
     app().finish_erasing();
     copy(mtm, board, "Notes", &[&[(uti::TEXT, b"dopo Maccy")]]);

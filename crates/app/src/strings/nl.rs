@@ -290,7 +290,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "Geschiedenis zonder versleuteling exporteren?",
     export_detail: "Iedereen met het bestand kan alle onderdelen lezen. Verborgen sleutels en kaartnummers blijven eruit. Van gekopieerde bestanden worden alleen de locatie en eventueel meegekopieerde tekst of afbeeldingen bewaard.",
     exporting: "Exporteren…",
-    not_exported: |n| format!("Weggelaten wegens beschadiging of grootte: {n}"),
+    not_exported: |n| format!("Ontbrekend of onvolledig wegens beschadiging of grootte: {n}"),
     history_not_exported: "De geschiedenis is niet geëxporteerd",
     history_limits: "De instellingen van deze Mac bepalen wat wordt geïmporteerd. Wijzig ze en importeer opnieuw voor de overige onderdelen.",
     not_history: "Dit bestand is geen Copylatch-geschiedenis",

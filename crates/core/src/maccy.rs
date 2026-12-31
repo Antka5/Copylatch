@@ -16,7 +16,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{
     Connection, Error, ErrorCode, OpenFlags, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -368,32 +368,78 @@ fn is_name(title: &str, c: &Capture, kind: Kind) -> bool {
     !bare(&whole).starts_with(&bare(begins))
 }
 
+/// Individual deletions on either side of the start of a file import.
+#[derive(Default)]
+pub struct Deletions {
+    pub before: HashSet<i64>,
+    /// A later deletion can still be waiting for its turn on disk.
+    pub pending: HashSet<i64>,
+    pub(crate) since: HashSet<[u8; 32]>,
+}
+
 impl Store {
     /// Stores some clips of Maccy, all of them or none. One that is here already stays as it is,
     /// and gets the pin and the name if it had none. With `most` bytes of unpinned clips there is
     /// no room for more: those already here never leave it to these. Returns how many are new,
     /// how many did not fit and which clips got a pin.
     pub fn import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
-        let r = self.try_import(clips, most);
+        self.import_replacing(clips, most, &Deletions::default())
+    }
+
+    /// Restore a deleted clip with a fresh ID. The eraser can still finish its old list.
+    pub fn import_replacing(
+        &mut self,
+        clips: &[Ready],
+        most: Option<u64>,
+        deleted: &Deletions,
+    ) -> Result<(u64, u64, Vec<i64>)> {
+        let r = self.try_import(clips, most, deleted);
         self.noting(r)
     }
 
-    fn try_import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
+    fn try_import(&mut self, clips: &[Ready], most: Option<u64>, deleted: &Deletions) -> Result<(u64, u64, Vec<i64>)> {
         // The space kept for erasing is not for this.
         if self.is_full() {
             return Err(disk_error(ErrorKind::StorageFull.into()));
         }
         let (there, clearing) = (self.there("clips"), self.clearing.get());
-        let most = most.map_or(i64::MAX, |m| i64::try_from(m).unwrap_or(i64::MAX));
+        let most = most.map(|m| i64::try_from(m).unwrap_or(i64::MAX));
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sum = format!("SELECT COALESCE(SUM(bytes), 0) FROM clips WHERE pin IS NULL AND {there}");
-        let mut used: i64 = tx.query_row(&sum, [], |r| r.get(0))?;
+        // total_changes covers our own writes, data_version those from other connections.
+        let mut used = 0i64;
+        let mut version = 0;
+        if most.is_some() {
+            version = tx.pragma_query_value(None, "data_version", |r| r.get(0))?;
+            used = match self.import_usage {
+                Some((changes, v, bytes)) if changes == tx.total_changes() && v == version => bytes,
+                _ => {
+                    let sum = format!("SELECT COALESCE(SUM(bytes), 0) FROM clips WHERE pin IS NULL AND {there}");
+                    #[cfg(feature = "self-test")]
+                    crate::store::TOTALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tx.query_row(&sum, [], |r| r.get(0))?
+                }
+            };
+        }
         let (mut new, mut over, mut pinned) = (0, 0, Vec::new());
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
+            if deleted.since.contains(print) {
+                continue;
+            }
             forget_cleared(&tx, print, clearing)?;
             let old = "SELECT id, CASE WHEN pin IS NULL THEN bytes ELSE 0 END FROM clips WHERE fingerprint = ?1";
-            let id = match tx.query_row(old, [&print[..]], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?))).optional()? {
+            let mut found = tx.query_row(old, [&print[..]], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?))).optional()?;
+            if found.is_some_and(|(id, _)| deleted.pending.contains(&id)) {
+                continue;
+            }
+            if let Some((id, size)) = found
+                && deleted.before.contains(&id)
+            {
+                tx.execute("DELETE FROM clips WHERE id = ?1", [id])?;
+                used -= size;
+                found = None;
+            }
+            let id = match found {
                 Some((id, size)) => {
                     if f.pinned {
                         used -= size;
@@ -402,7 +448,9 @@ impl Store {
                 }
                 None => {
                     let bytes = f.bytes();
-                    if !f.pinned {
+                    if let Some(most) = most
+                        && !f.pinned
+                    {
                         if used.saturating_add(bytes as i64) > most {
                             over += 1;
                             continue;
@@ -413,10 +461,8 @@ impl Store {
                     add_found(&tx, clip, bytes)?
                 }
             };
-            if f.pinned {
-                if pin(&tx, id, &there)? {
-                    pinned.push(id);
-                }
+            if f.pinned && pin(&tx, id, &there)? {
+                pinned.push(id);
             }
             if let Some(name) = &f.name
                 && !tx.query_row("SELECT name IS NOT NULL FROM clips WHERE id = ?1", [id], |r| r.get::<_, bool>(0))?
@@ -425,6 +471,7 @@ impl Store {
             }
         }
         tx.commit()?;
+        self.import_usage = most.map(|_| (self.db.total_changes(), version, used));
         Ok((new, over, pinned))
     }
 }

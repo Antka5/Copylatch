@@ -293,7 +293,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "Exporter l’historique sans chiffrement ?",
     export_detail: "Quiconque possède le fichier peut lire tous les éléments. Les clés et numéros de carte masqués sont exclus. Pour les fichiers copiés, seuls leur emplacement et les textes ou images copiés avec eux sont conservés.",
     exporting: "Exportation…",
-    not_exported: |n| format!("Éléments absents du fichier, car endommagés ou trop volumineux : {n}"),
+    not_exported: |n| format!("Éléments absents ou incomplets, car endommagés ou trop volumineux : {n}"),
     history_not_exported: "L’historique n’a pas été exporté",
     history_limits: "Les réglages de ce Mac déterminent ce qui est importé. Modifiez-les et relancez l’importation pour récupérer le reste.",
     not_history: "Ce fichier n’est pas un historique Copylatch",

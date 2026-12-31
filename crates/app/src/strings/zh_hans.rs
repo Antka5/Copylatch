@@ -288,7 +288,7 @@ pub const STRINGS: Strings = Strings {
     export_question: "不加密就导出历史记录吗？",
     export_detail: "任何拿到此文件的人都能阅读其中的所有项目。隐藏的密钥和卡号不会导出。对于复制的文件，只会保存文件位置和一起复制的文本或图片。",
     exporting: "正在导出…",
-    not_exported: |n| format!("因损坏或过大而未导出的项目数：{n}"),
+    not_exported: |n| format!("因损坏或过大而缺失或不完整的项目数：{n}"),
     history_not_exported: "未能导出历史记录",
     history_limits: "这台 Mac 的设置决定了哪些项目会被导入。要导入其余项目，请更改设置后再次导入。",
     not_history: "此文件不是 Copylatch 历史记录",

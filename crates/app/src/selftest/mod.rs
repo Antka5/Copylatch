@@ -492,7 +492,7 @@ pub fn run(mtm: MainThreadMarker) {
         let interrupted = given("--only").is_some_and(|s| s.split(',').any(|n| n == "history_file"));
         let clone = dir.join("Export");
         if interrupted {
-            std::fs::create_dir(&clone).unwrap();
+            crate::history_file::new_snapshot(&clone).unwrap();
             std::fs::write(clone.join("history.sqlite"), "old").unwrap();
         }
         App::start(mtm, dir.clone(), board.clone(), keys).expect("the app starts");

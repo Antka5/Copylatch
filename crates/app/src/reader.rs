@@ -73,7 +73,8 @@ pub struct Reader {
     answers: (Sender<Answer>, Receiver<Answer>),
     /// One image at a time.
     busy: Cell<bool>,
-    /// Just copied. After a restart they are like all the others.
+    /// Just copied, or deleted while they were read. Those that are deleted wait here to be
+    /// brought back. After a restart they are like all the others.
     fresh: RefCell<VecDeque<i64>>,
     /// Whether there may be others to read.
     others: Cell<bool>,
@@ -130,6 +131,12 @@ impl Reader {
         self.others.set(true);
     }
 
+    /// Something deleted is back.
+    pub fn undone(&self) {
+        self.others.set(true);
+        self.read_fresh();
+    }
+
     /// Called all the time: must cost nothing when there is nothing to do.
     pub fn read_others_if_idle(&self) {
         let ready = self.others.get() && !self.busy.get() && system::now() >= self.not_before.get();
@@ -143,7 +150,7 @@ impl Reader {
         if self.busy.get() || !self.wanted() {
             return;
         }
-        match app().store().unread_image() {
+        match app().store().unread_image_but(&app().deleted()) {
             Ok(Some(id)) => self.read(id),
             Ok(None) => self.others.set(false),
             Err(e) => {
@@ -155,7 +162,9 @@ impl Reader {
 
     fn read_fresh(&self) {
         while !self.busy.get() {
-            let Some(id) = self.fresh.borrow_mut().pop_front() else { return };
+            let deleted = app().deleted();
+            let next = self.fresh.borrow().iter().position(|id| !deleted.contains(id));
+            let Some(id) = next.and_then(|i| self.fresh.borrow_mut().remove(i)) else { return };
             // Copied again, it has nothing new to say.
             if !app().store().is_read(id).unwrap_or(true) {
                 self.read(id);
@@ -206,6 +215,10 @@ impl Reader {
                 eprintln!("copylatch: cannot read an image: {why}");
                 // It gets other chances, when nobody uses the Mac.
                 self.others.set(true);
+            } else if app().deleted().contains(&id) {
+                // Nothing of it is written, unless it comes back. Then it is read again.
+                self.fresh.borrow_mut().push_back(id);
+                continue;
             }
             let text = found.as_ref().ok().map(|r| r.0.as_str());
             let codes = found

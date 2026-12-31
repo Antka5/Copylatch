@@ -13,6 +13,7 @@ use crate::{
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Result, TransactionBehavior, params};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{OpenOptions, Permissions};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -285,7 +286,8 @@ impl Store {
         let partial = path.with_extension(PARTIAL);
         let found = remove_with_log(&partial).and_then(|()| {
             let mut new = Store::open(&partial)?;
-            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now)? };
+            let hide = settings.is_some_and(|s| s.hide_secrets);
+            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now, hide)? };
             // Neither a stale backup nor a damaged history may turn on automatic deletion alone.
             if let Some(mut copy) = settings.cloned() {
                 copy.clear_on_quit &= new.settings()?.clear_on_quit;
@@ -701,15 +703,21 @@ impl Store {
     /// The next image to read: the last one copied, and after all the others those that
     /// already failed.
     pub fn unread_image(&self) -> Result<Option<i64>> {
+        self.unread_image_but(&HashSet::new())
+    }
+
+    /// The same, without those that are deleted and can still come back.
+    pub fn unread_image_but(&self, deleted: &HashSet<i64>) -> Result<Option<i64>> {
         self.db
             .prepare_cached(&format!(
                 "SELECT c.id FROM clips c LEFT JOIN texts t ON t.clip = c.id
                  WHERE c.kind = ?1 AND t.text IS NULL AND COALESCE(t.tries, 0) < ?2 AND {}
-                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC LIMIT 1",
+                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC",
                 self.there("c")
             ))?
-            .query_row(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))
-            .optional()
+            .query_map(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))?
+            .find(|id| !id.as_ref().is_ok_and(|id| deleted.contains(id)))
+            .transpose()
     }
 
     /// Whether reading an image went wrong at least once, and never went well.

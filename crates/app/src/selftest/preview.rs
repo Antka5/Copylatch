@@ -325,6 +325,42 @@ pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
         contains(std::fs::read(file).expect("database")) || (wal.exists() && contains(std::fs::read(wal).expect("log")))
     };
     check!("no decoded Wi-Fi password in the history or its log", !on_disk("orchid784512"));
+
+    // Deleted while it is read, and not the newest any more.
+    let link = "https://example.org/ormeggio";
+    let late = copy_png(&qr(&[link], "Ancora 5821"));
+    let newer = copy_png(&page(&["Veliero 63"]));
+    app().open_panel(false);
+    let reading = app().reader().is_busy() && !store(late).0;
+    app().delete(&[late]);
+    check!("a picture is deleted while it is read", reading && app().deleted().contains(&late));
+    check!("the next one is read", wait_long(mtm, &|| !app().reader().is_busy() && found("veliero") == [newer]));
+    check!(
+        "nothing read in the deleted one is in the file",
+        !store(late).0 && !on_disk("5821") && !on_disk("example.org/ormeggio")
+    );
+    app().reader().read_others();
+    check!("nor is it read again while it is deleted", !app().reader().is_busy());
+    app().undo();
+    check!("brought back, it is read again", wait_long(mtm, &|| found("ancora ormeggio") == [late]));
+    check!(
+        "words and link",
+        text_of(late) == "Ancora 5821" && app().store().codes(late).unwrap().as_deref() == Some(link)
+    );
+    app().close_panel();
+    // Deleted before its turn, with nothing else to read.
+    app().reader().hold(true);
+    let waiting = copy_png(&page(&["Timone 41"]));
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"dopo")]]);
+    app().reader().hold(false);
+    app().open_panel(false);
+    app().delete(&[waiting]);
+    app().reader().read_others();
+    check!("a deleted picture waits", !app().reader().is_busy() && !store(waiting).0);
+    app().undo();
+    check!("and has its turn when it is back", read_all(mtm) && found("timone") == [waiting]);
+    app().close_panel();
+
     let token = format!("ghp_{}", "a2bzKx94Q".repeat(4));
     let key = format!("https://example.org/{token}");
     let query = "https://example.org/?password=orchid7";

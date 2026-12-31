@@ -2270,6 +2270,36 @@ fn codes_are_separate_and_rechecked_during_recovery() {
 }
 
 #[test]
+fn recovery_hides_keys_in_codes_if_either_setting_says_so() {
+    let token = format!("ghp_{}", "a2bzKx94Q".repeat(4));
+    let url = format!("https://example.org/{token}");
+    for (file, given, kept) in [
+        (false, Some(true), false),
+        (true, Some(false), false),
+        (true, None, false),
+        (false, None, true),
+        (false, Some(false), true),
+    ] {
+        let dir = TempDir::new("recover-hiding");
+        let path = dir.0.join("history.sqlite");
+        let mut s = Store::open(&path).unwrap();
+        let hiding = |hide_secrets| Settings { hide_secrets, ..Default::default() };
+        s.save_settings(&hiding(file)).unwrap();
+        let (c, k) = clip(uti::PNG, b"photo", "Preview");
+        let id = s.insert(&c, k, None, 1).unwrap().id;
+        s.set_image_text(id, Some("pagina"), &url).unwrap();
+        drop(s);
+        let (s, _) = Store::recover(&path, 100, given.map(hiding).as_ref()).unwrap();
+        assert_eq!(s.codes(id).unwrap().is_some(), kept, "{file} {given:?}");
+        assert_eq!(s.settings().unwrap().hide_secrets, given.unwrap_or(file));
+        assert_eq!(ids(&s, "pagina"), [id]);
+        let db = Connection::open(&path).unwrap();
+        let folded: String = db.query_row("SELECT folded FROM texts", [], |r| r.get(0)).unwrap();
+        assert_eq!(folded.contains(&token.to_lowercase()), kept, "{file} {given:?}");
+    }
+}
+
+#[test]
 fn a_late_code_cannot_survive_erasure() {
     for partial in [false, true] {
         let dir = TempDir::new("late-codes");

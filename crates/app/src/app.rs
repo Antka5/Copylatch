@@ -2528,6 +2528,7 @@ impl App {
         }
         self.collection_changed();
         self.show_undo();
+        self.reader().undone();
     }
 
     /// Copied again or changed, a clip is not to be erased any more.

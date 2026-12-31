@@ -1747,19 +1747,19 @@ pub(super) fn history_file(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     app().clear();
     app().finish_erasing();
 
-    // Nor may a pin in the file keep a clip that was to go once it was pasted.
+    // Nor may a pin in the file keep a clip taken with Copy and Delete.
     let once = put(vec![rep(0, uti::TEXT, b"once".to_vec())], now);
     app().store().set_pinned(once, true).unwrap();
     save();
-    check!("backup before a paste that deletes", app().exports().finish());
+    check!("backup before Copy and Delete", app().exports().finish());
     unpin_all();
     STEPS.store(0, Relaxed);
     load();
-    check!("pasted and to be deleted", app().use_and_delete(once, false) && app().deleted().contains(&once));
+    check!("copied and to be deleted", app().use_and_delete(once, false) && app().deleted().contains(&once));
     STEPS.store(u32::MAX, Relaxed);
     let told = said(t.nothing_new);
     app().finish_erasing();
-    check!("what is deleted after a paste stays deleted", told && titles("").is_empty());
+    check!("what Copy and Delete took stays deleted", told && titles("").is_empty());
     unpin_all();
     app().clear();
     app().finish_erasing();

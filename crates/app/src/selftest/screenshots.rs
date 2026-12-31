@@ -3,7 +3,7 @@
 use super::helpers::{
     answer_setting, by_hand, copy, cut, delete_all, down_row, every_kind, find, increase_contrast, keys_of, lined_up,
     painting, pause, point, press, press_in, preview, pull_row, release, resized, says, see_preview, shoot, spin,
-    unpin_all, write,
+    unpin_all, wait, write,
 };
 use super::{FAILED, MACCY, REFUSES};
 use crate::app::{app, damage_alert};
@@ -170,7 +170,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
     let clip = Capture { reps: reps.into(), app_name: Some("Safari".into()), ..Capture::default() };
     let (clip, kind) = clip.normalize().expect("an image");
     let image = store.insert(&clip, kind, None, at - 1).expect("stored").id;
-    store.set_image_text(image, Some("Testo")).expect("stored");
+    store.set_image_text(image, Some("Testo"), "https://example.org/1\nhttps://example.org/2").expect("stored");
     // Enough of them not to be all listed when they are selected together.
     for i in 1..=12 {
         let (uti, kind) = if i == 1 { (uti::PNG, Kind::Image) } else { (uti::TEXT, Kind::Text) };
@@ -297,7 +297,10 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         for (until, in_turn) in pauses.map(|p| (p, false)).into_iter().chain([(0, true)]) {
             app().pause_until(until);
             if in_turn {
-                app().queue().start(&all, crate::pasteboard::Give::Whole);
+                app().queue().start(
+                    all.iter().copied().map(crate::queue::Entry::whole).collect(),
+                    crate::pasteboard::Give::Whole,
+                );
             }
             spin(mtm, 0.05);
             if let Some((main, _)) = app().with_panel(|p| p.windows()) {
@@ -306,6 +309,31 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             }
         }
         // And the keys, whatever they are about.
+        app().queue().stop();
+        let board = app().board();
+        let entries = vec![crate::queue::Entry::whole(id); 999];
+        assert!(app().queue().start(entries, crate::pasteboard::Give::Whole));
+        let main = app().with_panel(|p| p.windows().0).expect("the panel is open");
+        spin(mtm, 0.05);
+        check!(format!("{} fits a three-digit queue count", l.name()), {
+            app().menu_number() == "999"
+                && app().with_panel(|p| p.footer_text()).as_deref() == Some(&(tr().still_to_paste)(999))
+        });
+        look(std::slice::from_ref(&main), "queue-999");
+        let stopped = (0..4).all(|_| {
+            let count = board.changeCount();
+            app().set_pressing(0);
+            board.dataForType(ns_string!("public.utf8-plain-text")).is_some()
+                && wait(mtm, &|| board.changeCount() != count || app().queue().stuck())
+        });
+        check!(format!("{} explains the stalled queue", l.name()), {
+            stopped
+                && app().menu_number() == "999!"
+                && app().tip().contains(tr().not_moving)
+                && app().with_panel(|p| p.footer_text()).as_deref() == Some(tr().not_moving)
+        });
+        spin(mtm, 0.05);
+        look(&[main], "queue-stalled");
         app().queue().stop();
         app().collect();
         app().open_panel(false);
@@ -516,9 +544,14 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         };
         let imported =
             |end| maccy::alert(mtm, &maccy::Outcome { new: 993, left: Left { private: 12, unwanted: 30 }, end });
+        use crate::history_file;
+        use copylatch_core::history_file::{Exported, Flaw};
+        let file =
+            |end| history_file::alert(mtm, &maccy::Outcome { new: 993, left: Left { private: 12, unwanted: 30 }, end });
         let question = Question::new(mtm);
         let alerts = [
             (question.alert.clone(), "uninstall"),
+            (history_file::question(mtm), "export-question"),
             (crate::app::clear_question(mtm), "clear"),
             (crate::app::last_question(mtm, 60, 123), "last"),
             (crate::prefs::past_question(mtm, 123, "Safari, Microsoft Remote Desktop, Notes"), "past"),
@@ -537,6 +570,13 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
             (crate::app::settings_alert(mtm), "settings-not-saved"),
             (crate::app::last_question(mtm, 60, 0), "nothing-lately"),
             (crate::app::not_cleared(mtm, "disk I/O error"), "not-cleared"),
+            (history_file::export_alert(mtm, &Ok(Exported { clips: 993, missing: 3 })), "file-saved"),
+            (history_file::export_alert(mtm, &Err(None)), "file-failed"),
+            (file(End::Whole), "file-import"),
+            (file(End::Damaged), "file-damaged"),
+            (file(End::File(Flaw::Newer)), "file-newer"),
+            (file(End::File(Flaw::Other)), "file-other"),
+            (file(End::File(Flaw::Unreadable)), "file-unreadable"),
             (imported(End::Whole), "maccy"),
             (imported(End::NoRoom), "maccy-no-room"),
             (imported(End::Stopped), "maccy-stopped"),

@@ -44,7 +44,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
 use opening::{opening, reopening};
-use pasting::{aiming, in_turn, joined, sharing, using_up};
+use pasting::{aiming, in_turn, joined, line_by_line, sharing, using_up};
 use pixels::{on_screen, strips};
 use preview::{arranging, decoding, pictures, pointing, previewing, reading};
 use rows::{folding, gliding, grouping, ordering, typing};
@@ -194,7 +194,7 @@ mod editing;
 mod footer;
 mod formats;
 mod helpers;
-mod history;
+pub(crate) mod history;
 mod leftovers;
 mod look;
 mod memory;
@@ -489,7 +489,16 @@ pub fn run(mtm: MainThreadMarker) {
     let start = || {
         leftovers::clean_up(&std::env::temp_dir());
         leftovers::make(&dir);
+        let interrupted = given("--only").is_some_and(|s| s.split(',').any(|n| n == "history_file"));
+        let clone = dir.join("Export");
+        if interrupted {
+            crate::history_file::new_snapshot(&clone).unwrap();
+            std::fs::write(clone.join("history.sqlite"), "old").unwrap();
+        }
         App::start(mtm, dir.clone(), board.clone(), keys).expect("the app starts");
+        if interrupted {
+            check!("startup removed an unfinished export", !clone.exists());
+        }
         if let Some(shots) = &shots {
             std::fs::create_dir_all(shots).expect("screenshot folder");
         }
@@ -510,6 +519,7 @@ pub fn run(mtm: MainThreadMarker) {
             measure_import(mtm, &board, &dir);
         }
         if !["--import", "--sharp"].iter().any(|f| has(f)) {
+            memory::measure_lines(mtm, &board);
             measure_large(mtm, &board);
         }
     } else if has("--demo") {
@@ -532,6 +542,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("behaviour", &|| behaviour(mtm, &board, &dir)),
             ("welcoming", &|| welcoming(mtm, &board)),
             ("importing", &|| importing(mtm, &board, &dir, shots.as_deref())),
+            ("history_file", &|| history::history_file(mtm, &board, &dir)),
             ("confirming", &|| confirming(mtm, &board)),
             ("notifying", &|| notifying(mtm, &board)),
             ("menu_bar", &|| menu_bar(mtm, &board, shots.as_deref())),
@@ -573,6 +584,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("deleting", &|| deleting(mtm, &board)),
             ("steering", &|| steering(mtm, &board)),
             ("in_turn", &|| in_turn(mtm, &board, &dir)),
+            ("line_by_line", &|| line_by_line(mtm, &board)),
             ("collecting", &|| collecting::collecting(mtm, &board)),
             ("using_up", &|| using_up(mtm, &board, &dir)),
             ("color_forms", &|| formats::color_forms(mtm, &board)),

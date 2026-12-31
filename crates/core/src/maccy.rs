@@ -16,7 +16,7 @@ use rusqlite::types::ValueRef;
 use rusqlite::{
     Connection, Error, ErrorCode, OpenFlags, OptionalExtension, Result, Row, Transaction, TransactionBehavior, params,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::ErrorKind;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
@@ -54,6 +54,17 @@ pub struct Found {
 }
 
 impl Found {
+    pub fn fits(&self, s: &Settings, now: i64) -> bool {
+        let days = match self.kind {
+            Kind::Image if !s.save_images => return false,
+            Kind::File if !s.save_files => return false,
+            Kind::Image => s.image_days,
+            Kind::File => s.file_days,
+            Kind::Text | Kind::Link => s.text_days,
+        };
+        self.pinned || days == 0 || self.last_at >= now.saturating_sub(i64::from(days) * DAY_MS)
+    }
+
     pub fn bytes(&self) -> usize {
         self.capture.reps.iter().map(|r| r.data.len()).sum::<usize>() + self.thumb.as_ref().map_or(0, |t| t.png.len())
     }
@@ -63,17 +74,27 @@ impl Found {
 pub struct Ready {
     found: Found,
     print: [u8; 32],
+    whole: Option<[u8; 32]>,
     words: Words,
 }
 
 impl From<Found> for Ready {
     fn from(found: Found) -> Ready {
         let (c, kind) = (&found.capture, found.kind);
-        Ready { print: c.fingerprint(kind), words: Words::of(c, kind), found }
+        Ready { whole: None, print: c.fingerprint(kind), words: Words::of(c, kind), found }
     }
 }
 
 impl Ready {
+    /// Hash on the file reader thread, before filtering source pages.
+    pub fn from_file(found: Found) -> Self {
+        let mut ready = Self::from(found);
+        if matches!(ready.found.kind, Kind::Text | Kind::Link) {
+            ready.whole = Some(ready.found.capture.whole_fingerprint());
+        }
+        ready
+    }
+
     pub fn found(&self) -> &Found {
         &self.found
     }
@@ -255,18 +276,10 @@ impl Maccy {
         let Some((capture, kind)) = c.normalize() else { return Ok(Verdict::Unwanted) };
         let pinned = pin.is_some_and(|p| !p.is_empty());
         let last_at = last.or(first).unwrap_or(now).min(now);
-        let days = match kind {
-            Kind::Image => s.image_days,
-            Kind::File => s.file_days,
-            Kind::Text | Kind::Link => s.text_days,
-        };
-        let old = days > 0 && last_at < now.saturating_sub(i64::from(days) * DAY_MS);
-        if kind == Kind::File && !s.save_files || old && !pinned {
-            return Ok(Verdict::Unwanted);
-        }
         let name = title.filter(|t| pinned && is_name(t, &capture, kind));
         let (first_at, copies) = (first.unwrap_or(last_at).min(last_at), copies.unwrap_or(1).clamp(1, i32::MAX.into()));
-        Ok(Verdict::Keep(Box::new(Found { capture, kind, thumb: None, first_at, last_at, copies, pinned, name })))
+        let found = Found { capture, kind, thumb: None, first_at, last_at, copies, pinned, name };
+        Ok(if found.fits(s, now) { Verdict::Keep(Box::new(found)) } else { Verdict::Unwanted })
     }
 }
 
@@ -365,36 +378,124 @@ fn is_name(title: &str, c: &Capture, kind: Kind) -> bool {
     !bare(&whole).starts_with(&bare(begins))
 }
 
+/// Individual deletions on either side of the start of a file import.
+#[derive(Default)]
+pub struct Deletions {
+    pub before: HashSet<i64>,
+    /// A later deletion can still be waiting for its turn on disk.
+    pub pending: HashSet<i64>,
+    pub(crate) since: HashSet<[u8; 32]>,
+    // Only in memory, keyed by ID so Undo can withdraw exactly one deletion.
+    hidden: HashMap<i64, ([u8; 32], [u8; 32])>,
+}
+
+impl Deletions {
+    pub fn restore(&mut self, id: i64) {
+        self.before.remove(&id);
+        self.pending.remove(&id);
+        self.hidden.remove(&id);
+    }
+
+    /// Take the real identities before let_go discards them. Expiration never calls this.
+    pub fn deleting(&mut self, store: &Store, ids: &[i64]) -> Result<()> {
+        self.pending.extend(ids);
+        if store.may_hold_hidden() {
+            let mut query = store.db.prepare("SELECT clip, fingerprint FROM held")?;
+            let mut rows = query.query([])?;
+            while let Some(row) = rows.next()? {
+                let id = row.get(0)?;
+                if self.pending.contains(&id) && !self.hidden.contains_key(&id) {
+                    // For large rich text only the plain representation may have survived.
+                    let kept = Capture { reps: store.representations(id)?, ..Default::default() };
+                    self.hidden.insert(id, (row.get(1)?, kept.whole_fingerprint()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn excludes(&self, clip: &Ready) -> bool {
+        self.since.contains(&clip.print)
+            || self.hidden.values().any(|&(original, kept)| {
+                original == clip.print || clip.whole.is_some_and(|whole| whole == original || whole == kept)
+            })
+    }
+}
+
 impl Store {
     /// Stores some clips of Maccy, all of them or none. One that is here already stays as it is,
     /// and gets the pin and the name if it had none. With `most` bytes of unpinned clips there is
     /// no room for more: those already here never leave it to these. Returns how many are new,
     /// how many did not fit and which clips got a pin.
     pub fn import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
-        let r = self.try_import(clips, most);
+        self.import_replacing(clips, most, &Deletions::default())
+    }
+
+    /// Restore a deleted clip with a fresh ID. The eraser can still finish its old list.
+    pub fn import_replacing(
+        &mut self,
+        clips: &[Ready],
+        most: Option<u64>,
+        deleted: &Deletions,
+    ) -> Result<(u64, u64, Vec<i64>)> {
+        let r = self.try_import(clips, most, deleted);
         self.noting(r)
     }
 
-    fn try_import(&mut self, clips: &[Ready], most: Option<u64>) -> Result<(u64, u64, Vec<i64>)> {
+    fn try_import(&mut self, clips: &[Ready], most: Option<u64>, deleted: &Deletions) -> Result<(u64, u64, Vec<i64>)> {
         // The space kept for erasing is not for this.
         if self.is_full() {
             return Err(disk_error(ErrorKind::StorageFull.into()));
         }
         let (there, clearing) = (self.there("clips"), self.clearing.get());
-        let most = most.map_or(i64::MAX, |m| i64::try_from(m).unwrap_or(i64::MAX));
+        let most = most.map(|m| i64::try_from(m).unwrap_or(i64::MAX));
         let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let sum = format!("SELECT COALESCE(SUM(bytes), 0) FROM clips WHERE pin IS NULL AND {there}");
-        let mut used: i64 = tx.query_row(&sum, [], |r| r.get(0))?;
+        // total_changes covers our own writes, data_version those from other connections.
+        let mut used = 0i64;
+        let mut version = 0;
+        if most.is_some() {
+            version = tx.pragma_query_value(None, "data_version", |r| r.get(0))?;
+            used = match self.import_usage {
+                Some((changes, v, bytes)) if changes == tx.total_changes() && v == version => bytes,
+                _ => {
+                    let sum = format!("SELECT COALESCE(SUM(bytes), 0) FROM clips WHERE pin IS NULL AND {there}");
+                    #[cfg(feature = "self-test")]
+                    crate::store::TOTALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tx.query_row(&sum, [], |r| r.get(0))?
+                }
+            };
+        }
         let (mut new, mut over, mut pinned) = (0, 0, Vec::new());
         for clip in clips {
             let (f, print) = (&clip.found, &clip.print);
+            if deleted.excludes(clip) {
+                continue;
+            }
             forget_cleared(&tx, print, clearing)?;
-            let old = "SELECT id FROM clips WHERE fingerprint = ?1";
-            let id = match tx.query_row(old, [&print[..]], |r| r.get(0)).optional()? {
-                Some(id) => id,
+            let old = "SELECT id, CASE WHEN pin IS NULL THEN bytes ELSE 0 END FROM clips WHERE fingerprint = ?1";
+            let mut found = tx.query_row(old, [&print[..]], |r| Ok((r.get(0)?, r.get::<_, i64>(1)?))).optional()?;
+            if found.is_some_and(|(id, _)| deleted.pending.contains(&id)) {
+                continue;
+            }
+            if let Some((id, size)) = found
+                && deleted.before.contains(&id)
+            {
+                tx.execute("DELETE FROM clips WHERE id = ?1", [id])?;
+                used -= size;
+                found = None;
+            }
+            let id = match found {
+                Some((id, size)) => {
+                    if f.pinned {
+                        used -= size;
+                    }
+                    id
+                }
                 None => {
                     let bytes = f.bytes();
-                    if !f.pinned {
+                    if let Some(most) = most
+                        && !f.pinned
+                    {
                         if used.saturating_add(bytes as i64) > most {
                             over += 1;
                             continue;
@@ -405,25 +506,23 @@ impl Store {
                     add_found(&tx, clip, bytes)?
                 }
             };
-            if f.pinned {
-                if pin(&tx, id, &there)? {
-                    pinned.push(id);
-                }
-                let named = "SELECT name IS NOT NULL FROM clips WHERE id = ?1";
-                if let Some(name) = &f.name
-                    && !tx.query_row(named, [id], |r| r.get(0))?
-                {
-                    call(&tx, id, name, &there)?;
-                }
+            if f.pinned && pin(&tx, id, &there)? {
+                pinned.push(id);
+            }
+            if let Some(name) = &f.name
+                && !tx.query_row("SELECT name IS NOT NULL FROM clips WHERE id = ?1", [id], |r| r.get::<_, bool>(0))?
+            {
+                call(&tx, id, name, &there)?;
             }
         }
         tx.commit()?;
+        self.import_usage = most.map(|_| (self.db.total_changes(), version, used));
         Ok((new, over, pinned))
     }
 }
 
 fn add_found(tx: &Transaction, clip: &Ready, bytes: usize) -> Result<i64> {
-    let Ready { found: f, print, words } = clip;
+    let Ready { found: f, print, words, .. } = clip;
     let id = add(tx, &f.capture, f.kind, words, f.thumb.as_ref(), print, bytes, f.last_at)?;
     tx.execute("UPDATE clips SET first_at = ?2, copies = ?3 WHERE id = ?1", params![id, f.first_at, f.copies])?;
     fill(tx, id, &f.capture)?;

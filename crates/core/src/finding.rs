@@ -381,7 +381,7 @@ mod tests {
                     5 => {
                         let (c, k) = clip(uti::PNG, say(3).into_bytes(), "Preview");
                         let id = s.insert(&c, k, None, at).unwrap().id;
-                        s.set_image_text(id, Some(&say(5))).unwrap();
+                        s.set_image_text(id, Some(&say(5)), "").unwrap();
                     }
                     6 => s.set_name(any, &say(2)).unwrap(),
                     7 => s.set_pinned(any, step % 3 > 0).unwrap(),
@@ -633,9 +633,10 @@ mod tests {
     #[test]
     fn contents_that_have_lost_their_clip_are_not_given() {
         type Refuses = fn(&Store) -> bool;
-        let readers: [(&str, Refuses); 10] = [
+        let readers: [(&str, Refuses); 11] = [
             ("representations", |s| s.representations(2).is_err()),
             ("text", |s| s.text(2, 100).is_err()),
+            ("plain_text_of", |s| s.plain_text_of(2).is_err()),
             ("text_bytes", |s| s.text_bytes(2).is_err()),
             ("is_formatted", |s| s.is_formatted(2).is_err()),
             ("first_file", |s| s.first_file(2).is_err()),
@@ -757,6 +758,8 @@ mod tests {
             steps.collect::<Result<Vec<_>>>().unwrap().join("; ")
         };
         assert_eq!(plan(BY_DATE), "SCAN clips USING COVERING INDEX clips_by_time");
+        let maximum = plan(crate::store::PIN_SQL);
+        assert!(maximum.contains("USING COVERING INDEX clips_pinned"), "{maximum}");
         let pinned = plan(PINNED);
         assert!(pinned.starts_with("SEARCH p USING COVERING INDEX clips_pinned"), "{pinned}");
         assert!(pinned.contains("SEARCH c USING INTEGER PRIMARY KEY"), "{pinned}");

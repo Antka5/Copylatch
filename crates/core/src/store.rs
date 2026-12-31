@@ -9,16 +9,20 @@ use crate::{
     finding,
     rescue::{Rescued, rescue},
     secrets::{Secret, Sort},
-    text,
+    text, uti,
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Result, TransactionBehavior, params};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{OpenOptions, Permissions};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Full scans to calculate storage totals during an import.
+#[cfg(feature = "self-test")]
+pub static TOTALS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// How many times the list was read.
 #[cfg(feature = "self-test")]
 pub static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -39,7 +43,7 @@ const MAX_TRIES: u32 = 3;
 /// Those already released never change. The versions before must be able to use what
 /// a new one leaves, for whoever goes back: they fill `reps`, `search` and `thumbs`
 /// without naming the columns, so only `clips` can have more of them.
-pub(crate) const STEPS: [&str; 3] = [
+pub(crate) const STEPS: [&str; 4] = [
     "
 CREATE TABLE clips(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -86,10 +90,24 @@ CREATE TABLE texts(
     text TEXT
 );
 ",
+    "CREATE TABLE codes(clip INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, text TEXT NOT NULL);",
 ];
+
+pub const HISTORY_VERSION: i64 = STEPS.len() as i64;
+
+pub(crate) fn image_search(found: &str, codes: &str) -> String {
+    let mut folded = text::fold(text::prefix(found, text::SEARCH_CHARS));
+    if !codes.is_empty() {
+        folded.push('\n');
+        folded.push_str(&text::fold(codes));
+    }
+    folded
+}
 
 pub struct Store {
     pub(crate) db: Connection,
+    export_identity: Option<[(u64, u64); 2]>,
+    pub(crate) import_usage: Option<(u64, i64, i64)>,
     /// Whether what was deleted may still be in the log, because somebody was reading,
     /// now or in the last run.
     pub(crate) log_left: Cell<bool>,
@@ -273,7 +291,8 @@ impl Store {
         let partial = path.with_extension(PARTIAL);
         let found = remove_with_log(&partial).and_then(|()| {
             let mut new = Store::open(&partial)?;
-            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now)? };
+            let hide = settings.is_some_and(|s| s.hide_secrets);
+            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now, hide)? };
             // Neither a stale backup nor a damaged history may turn on automatic deletion alone.
             if let Some(mut copy) = settings.cloned() {
                 copy.clear_on_quit &= new.settings()?.clear_on_quit;
@@ -336,8 +355,10 @@ impl Store {
         finding::index(&db);
         db.execute_batch(hidden::TABLES)?;
         db.set_prepared_statement_cache_capacity(12);
-        let store = Store {
+        let mut store = Store {
             db,
+            export_identity: None,
+            import_usage: None,
             log_left: Cell::new(true),
             previous_clear: Cell::default(),
             clearing: Cell::default(),
@@ -350,6 +371,7 @@ impl Store {
         store.resume_erasing()?;
         // Rows of dots from a crash. With a full disk or a locked file they go later.
         let _ = store.forget_hidden();
+        store.export_identity = store.snapshot_paths().and_then(|files| identity(&files).ok());
         Ok(store)
     }
 
@@ -399,6 +421,17 @@ impl Store {
                 return Ok(Inserted { id, new: false });
             }
             Some(id) => {
+                // A recopy keeps the original thumbnail, whose encoded length can differ.
+                let bytes = if kind == Kind::Image {
+                    let stored: u32 = tx.query_row(
+                        "SELECT COALESCE((SELECT length(png) FROM thumbs WHERE clip = ?1), 0)",
+                        [id],
+                        |r| r.get(0),
+                    )?;
+                    bytes - thumb.map_or(0, |t| t.png.len()) + stored as usize
+                } else {
+                    bytes
+                };
                 tx.execute(
                     "UPDATE clips SET last_at = ?2, copies = copies + 1, bytes = ?3, app_id = ?4, app_name = ?5,
                      app_folded = ?6, source_url = COALESCE(?7, source_url) WHERE id = ?1",
@@ -689,15 +722,21 @@ impl Store {
     /// The next image to read: the last one copied, and after all the others those that
     /// already failed.
     pub fn unread_image(&self) -> Result<Option<i64>> {
+        self.unread_image_but(&HashSet::new())
+    }
+
+    /// The same, without those that are deleted and can still come back.
+    pub fn unread_image_but(&self, deleted: &HashSet<i64>) -> Result<Option<i64>> {
         self.db
             .prepare_cached(&format!(
                 "SELECT c.id FROM clips c LEFT JOIN texts t ON t.clip = c.id
                  WHERE c.kind = ?1 AND t.text IS NULL AND COALESCE(t.tries, 0) < ?2 AND {}
-                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC LIMIT 1",
+                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC",
                 self.there("c")
             ))?
-            .query_row(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))
-            .optional()
+            .query_map(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))?
+            .find(|id| !id.as_ref().is_ok_and(|id| deleted.contains(id)))
+            .transpose()
     }
 
     /// Whether reading an image went wrong at least once, and never went well.
@@ -713,6 +752,21 @@ impl Store {
         self.db.path().filter(|p| !p.is_empty()).map(PathBuf::from)
     }
 
+    fn snapshot_paths(&self) -> Option<[PathBuf; 2]> {
+        let db = self.file()?;
+        let log = with_end(&db, "-wal");
+        Some([db, log])
+    }
+
+    /// The paths SQLite opened must still name both original files.
+    pub fn export_files(&self) -> std::io::Result<[PathBuf; 2]> {
+        let paths = self.snapshot_paths().ok_or(std::io::ErrorKind::NotFound)?;
+        if Some(identity(&paths)?) != self.export_identity {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        Ok(paths)
+    }
+
     /// Whether an image was already read, even if nothing was in it.
     pub fn is_read(&self, id: i64) -> Result<bool> {
         self.db
@@ -722,14 +776,29 @@ impl Store {
 
     /// Keeps the text found in an image, which may be empty. Nothing means that it could
     /// not be read. The clip may be gone in the meantime.
-    pub fn set_image_text(&self, id: i64, found: Option<&str>) -> Result<()> {
-        let folded = found.map(|t| text::fold(text::prefix(t, text::SEARCH_CHARS)));
+    pub fn set_image_text(&self, id: i64, found: Option<&str>, codes: &str) -> Result<()> {
+        let folded = found.map(|t| image_search(t, codes));
         let sql = format!(
             "INSERT INTO texts(clip, tries, folded, text) SELECT id, 1, ?2, ?3 FROM clips WHERE id = ?1 AND {}
              ON CONFLICT(clip) DO UPDATE SET tries = tries + 1, folded = excluded.folded, text = excluded.text",
             self.there("clips")
         );
-        self.db.execute(&sql, params![id, folded, found]).map(drop)
+        let tx = self.db.unchecked_transaction()?;
+        if tx.execute(&sql, params![id, folded, found])? != 0 {
+            tx.execute("DELETE FROM codes WHERE clip=?1", [id])?;
+            if found.is_some() && !codes.is_empty() {
+                tx.execute("INSERT INTO codes VALUES(?1,?2)", params![id, codes])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// The addresses in a picture, separate from the words printed on it.
+    pub fn codes(&self, id: i64) -> Result<Option<String>> {
+        if !self.has(id)? {
+            return Ok(None);
+        }
+        self.db.prepare_cached("SELECT text FROM codes WHERE clip=?1")?.query_row([id], |r| r.get(0)).optional()
     }
 
     /// The text inside an image, if there is any.
@@ -780,6 +849,33 @@ impl Store {
             data.truncate(e.valid_up_to());
         }
         Ok(Some(String::from_utf8_lossy(&data).into_owned()))
+    }
+
+    /// Plain text from every item, without loading its other formats.
+    pub fn plain_text_of(&self, id: i64) -> Result<Option<String>> {
+        if !self.has(id)? || self.is_hidden(id)? {
+            return Ok(None);
+        }
+        let missing: bool = self
+            .db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM reps WHERE clip = ?1 GROUP BY item HAVING sum(uti = ?2) = 0)")?
+            .query_row(params![id, uti::TEXT], |r| r.get(0))?;
+        if missing {
+            return Ok(None);
+        }
+        let mut statement =
+            self.db.prepare_cached("SELECT data FROM reps WHERE clip = ?1 AND uti = ?2 ORDER BY item, seq")?;
+        let mut rows = statement.query(params![id, uti::TEXT])?;
+        let mut text = String::new();
+        while let Some(row) = rows.next()? {
+            let data: Vec<u8> = row.get(0)?;
+            let Ok(part) = std::str::from_utf8(&data) else { return Ok(None) };
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(part);
+        }
+        Ok((!text.is_empty()).then_some(text))
     }
 
     /// How long the text is, in bytes, without reading it. Zero when there is none.
@@ -910,6 +1006,8 @@ impl Store {
 
     /// Clips stored and bytes they take.
     pub fn usage(&self) -> Result<(u64, u64)> {
+        #[cfg(feature = "self-test")]
+        TOTALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sql = format!("SELECT COUNT(*), COALESCE(SUM(bytes), 0) FROM clips WHERE {}", self.there("clips"));
         self.db.query_row(&sql, [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)))
     }
@@ -1059,6 +1157,11 @@ pub(crate) fn sibling(path: &Path, name: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+fn identity(paths: &[PathBuf; 2]) -> std::io::Result<[(u64, u64); 2]> {
+    let [a, b] = paths.each_ref().map(|p| p.symlink_metadata().map(|m| (m.dev(), m.ino())));
+    Ok([a?, b?])
+}
+
 fn with_end(path: &Path, end: &str) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push(end);
@@ -1067,7 +1170,7 @@ fn with_end(path: &Path, end: &str) -> PathBuf {
 
 /// SQLite does not notice everything: noise can also be read as a number in the place of a
 /// text, which nobody has ever written there.
-fn is_damage(e: &rusqlite::Error) -> bool {
+pub(crate) fn is_damage(e: &rusqlite::Error) -> bool {
     use rusqlite::Error::{FromSqlConversionFailure, IntegralValueOutOfRange, InvalidColumnType, Utf8Error};
     use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
     matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
@@ -1161,10 +1264,13 @@ pub(crate) fn add(
     Ok(id)
 }
 
+/// Without the condition on the others, the index of the pinned ones would not be used.
+pub(crate) const PIN_SQL: &str = "UPDATE clips
+    SET pin = (SELECT COALESCE(MAX(pin), 0) + 1 FROM clips WHERE pin IS NOT NULL) WHERE id = ?1 AND pin IS NULL";
+
 /// Pins a clip after the others, if it is `there`. One that is pinned already stays in its place.
 pub(crate) fn pin(db: &Connection, id: i64, there: &str) -> Result<bool> {
-    let sql = "UPDATE clips SET pin = (SELECT COALESCE(MAX(pin), 0) + 1 FROM clips) WHERE id = ?1 AND pin IS NULL";
-    db.execute(&format!("{sql} AND {there}"), [id]).map(|rows| rows != 0)
+    db.execute(&format!("{PIN_SQL} AND {there}"), [id]).map(|rows| rows != 0)
 }
 
 /// Gives a name to a clip that is `there`, or takes it away with an empty one.

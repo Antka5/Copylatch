@@ -11,6 +11,7 @@
 
 - **Cerca** ignorando maiuscole e accenti: le parole trovate sono evidenziate.
 - **Testo nelle immagini.** La ricerca trova una schermata dal testo che contiene, e quel testo si può copiare. Lo legge macOS sul tuo Mac, in un processo a parte, chiuso alla rete e alla cronologia dovunque macOS riesca ad avviarne la sandbox, e si può disattivare.
+- **Codici QR nelle immagini.** Puoi cercare un indirizzo web contenuto in un codice QR o scegliere **Copia link** nell’anteprima o nel menu. L’anteprima mostra il primo indirizzo e quanti altri ce ne sono. Copylatch copia fino a 20 link diversi, uno per riga, senza aprirli. Scarta gli indirizzi con credenziali di accesso. Un link come `https://example.org/?password=orchid7` viene salvato in chiaro, come se lo avessi copiato. Se attivi **Nascondi chiavi e numeri di carta** più tardi, i link già salvati restano come sono. Se disattivi **Riconosci il testo per cercarlo e copiarlo**, si ferma anche la lettura dei codici QR. Le immagini già lette restano come sono.
 - **Filtra** per testo, immagini, link e file, oppure con `app:safari` e `tipo:immagini` nella ricerca.
 - **Indirizzi email, colori e numeri di telefono.** Scegli un tipo dal pulsante dei filtri in fondo alla ricerca oppure scrivi `tipo:email`, `tipo:colore` o `tipo:telefono`. Prova `tipo:email app:safari`. Trovi un indirizzo singolo (anche con `mailto:`), un colore come `#FF8800` o un probabile numero di telefono con il + iniziale o le cifre a gruppi. Un numero come `3331234567` potrebbe essere un ordine, quindi cercalo direttamente. Scegliendo un tipo dal menu torni al filtro Tutto e conservi le parole e la data.
 - **Cerca per giorno:** lo stesso menu offre oggi, ieri, gli ultimi 7 e gli ultimi 30 giorni. Puoi anche scrivere una data, come `data:24/12`, e aggiungere altre parole.
@@ -25,6 +26,7 @@
 - **Più elementi insieme.** Sceglili con ⌘-clic, ⇧-clic o ⇧↑ ⇧↓, poi fai clic su uno di loro per incollarli in una volta, nell'ordine in cui li hai scelti. Testi e link vanno uno sotto l'altro, immagini e file come se li avessi copiati insieme nel Finder. I due tipi non si mescolano.
 - **Unisci i testi con un separatore.** Seleziona più testi o link e apri il loro menu per unirli con uno spazio, una virgola, una tabulazione o una riga vuota. **Salva come unico elemento fissato** li mette uno sotto l’altro e conserva il risultato per riusarlo.
 - **Oppure uno alla volta.** Sceglili e premi ⌥↩: ogni ⌘V incolla il successivo, così compili un modulo senza tornare al pannello. Qui testi, immagini e file si possono mescolare. Un numero accanto all'icona nella barra dei menu dice quanti ne mancano.
+- **Incolla una riga alla volta.** Seleziona un testo con 2–999 righe non vuote e fino a 1 MB di testo semplice, poi premi ⌥↩ o scegli **Incolla una riga alla volta**. Se **Incolla nell’app attiva** è attivo e ha il permesso, la prima riga viene incollata subito. Con ⌘⌥↩ aspetta il primo ⌘V. Ogni ⌘V incolla la riga successiva come testo semplice. Se appare `!` accanto al numero, scegli **Passa al successivo** o **Smetti di incollare uno alla volta** dal menu dell’icona o dell’ingranaggio.
 - **Raccogli, poi incolla in ordine.** Scegli **Raccogli e incolla in ordine** dal menu, copia quello che ti serve in qualsiasi app, poi scegli **Incolla in ordine**. Ogni ⌘V incolla il successivo. Mentre raccogli, un numero con il più conta le copie e ⌘V incolla sempre l'ultima. Nelle impostazioni puoi darle una scorciatoia.
 - **Usa un elemento una volta sola.** Fai clic destro su un elemento non fissato e scegli **Incolla ed elimina** o **Copia ed elimina**. Esce dalla cronologia senza possibilità di annullare e puoi incollarlo fino alla prossima copia. Se copi altro prima di incollarlo, l’elemento è perso. Per i file si elimina solo la voce nella cronologia.
 - **Correggi prima di incollare:** ⌘E apre un testo o un link in una piccola finestra. Lo modifichi, poi lo incolli o lo salvi al posto di quello vecchio.
@@ -38,6 +40,9 @@
 ## Conservare
 
 - **Vieni da Maccy?** Porta con te la sua cronologia, dal pannello vuoto o da **Impostazioni → Cronologia**: date, elementi fissati, i loro nomi e immagini. Quello che Copylatch non salverebbe resta fuori, e Maccy conserva tutto.
+- **Una copia di sicurezza o un nuovo Mac.** In **Impostazioni → Cronologia** puoi esportare un file `.copylatch` e importarlo di nuovo. Conserva i testi con la formattazione, le immagini, le date, i nomi e l’ordine degli elementi fissati. Dei file copiati conserva la posizione e gli eventuali testi o immagini copiati insieme. Trasferisci i file a parte. Puoi portare con te anche le impostazioni, da **Generali**.
+  - **Chiunque abbia il file può leggerlo.** Restano fuori gli elementi eliminati, le chiavi e i numeri di carta nascosti. Una chiave che hai scelto di conservare può esserci.
+  - L’importazione aggiunge elementi alla cronologia. Quelli che hai già possono ricevere un nome se manca o venire fissati. Questo Mac decide cosa salvare, quali app ignorare e quali chiavi nascondere. Gli elementi fissati possono contenere chiavi e non hanno limiti di tempo o spazio. Copylatch ti dice quanti elementi ha lasciato fuori.
 - **Elementi fissati** sempre in cima, nell'ordine che preferisci: trascinali più su o più giù. Con un clic sul loro titolo si nascondono.
 - **Limiti di tempo e spazio.** Scegli per quanti giorni tenere testo, immagini e file, ognuno per conto suo, e uno spazio massimo unico per tutti. Gli elementi fissati non scadono.
 - **Cancella quando esci.** Attivalo in **Impostazioni → Cronologia**: quando esci, fai il logout o spegni il Mac restano solo gli elementi fissati. Un blocco o un aggiornamento di Copylatch non cancellano niente. Se in quel momento il disco non è scrivibile, riprova alla prossima uscita. All’inizio è disattivato.
@@ -74,7 +79,7 @@
 | ⌘-clic | Sceglie un elemento in più, o lo toglie |
 | ⇧-clic | Se ne hai già scelti, aggiunge tutti quelli fino a lì. Altrimenti fa come ⇧↩ |
 | ⇧↑ ⇧↓ | Sceglie un elemento in più sopra o sotto, o torna indietro |
-| ⌥↩ | Incolla uno alla volta gli elementi scelti: ogni ⌘V incolla il successivo. Anche con ⇧, come testo semplice |
+| ⌥↩ | Incolla uno alla volta gli elementi scelti o le righe di un testo. Con più elementi, usa ⇧ per passare tra testo semplice e formattato |
 | ⌘C | Copia senza incollare |
 | ⌘1 … ⌘9 | Sceglie uno dei primi nove elementi |
 | ⇥ | Filtro successivo |

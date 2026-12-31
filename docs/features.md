@@ -11,6 +11,7 @@
 
 - **Search** that ignores case and accents, and marks the words it finds.
 - **Text in images.** The search finds a screenshot by the text in it, and you can copy that text. macOS reads it on your Mac, in a process of its own, closed off from the network and from your history wherever macOS can start its sandbox, and you can turn this off.
+- **QR codes in images.** Search for a web address in a QR code or choose **Copy Link** in the preview or menu. The preview shows the first address and how many more there are. Copylatch copies up to 20 different links, one per line, and never opens them. It skips addresses with login credentials. A link like `https://example.org/?password=orchid7` is saved in plain text, just as if you had copied it. Turning on **Hide keys and card numbers** later leaves the links already saved as they are. Turning off **Recognize text to search and copy it** also stops QR recognition. Images already read are left as they are.
 - **Quick filters.** Text, images, links and files, or type `app:safari` and `type:image` in the search.
 - **Email addresses, colors and phone numbers.** Choose a type from the filter button at the end of the search, or type `type:email`, `type:color` or `type:phone`. Try `type:email app:safari`. These find a single address (also with `mailto:`), a color such as `#FF8800`, or a likely phone number with a leading + or groups of digits. A number like `3331234567` could be an order number, so search for it directly. Choosing a type resets the quick filter to All and keeps your words and date.
 - **Search by day.** The same menu offers today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
@@ -25,6 +26,7 @@
 - **Several clips at once.** Choose them with ⌘-click, ⇧-click or ⇧↑ ⇧↓, then click one of them to paste them together, in the order you chose them. Texts and links go one under the other, images and files as files copied together in Finder. The two sorts do not mix.
 - **Join text with a separator.** Select several texts or links and open their menu to join them with a space, comma, tab or empty line. **Save as One Pinned Clip** joins them with newlines and keeps the result for later.
 - **Or one by one.** Choose them and press ⌥↩: each ⌘V pastes the next one, so you can fill in a form without going back to the panel. Here texts, images and files do mix. A number next to the menu bar icon says how many are left.
+- **Paste one line at a time.** Select a text with 2 to 999 nonblank lines and up to 1 MB of plain text, then press ⌥↩ or choose **Paste Line by Line**. If **Paste into the active app** is on and permitted, the first line is pasted when you start. With ⌘⌥↩ it waits for the first ⌘V. Each ⌘V gives the next line as plain text. If `!` appears next to the count, choose **Go to the Next One** or **Stop Pasting One by One** from the icon or gear menu.
 - **Collect, then paste in order.** Choose **Collect to Paste in Order** from the menu, copy what you need in any app, then choose **Paste in Order**. Each ⌘V pastes the next one. While you collect, a number with a plus counts the copies and ⌘V still pastes the last one. You can give it a shortcut in Settings.
 - **Use a clip once.** Right-click an unpinned clip and choose **Paste and Delete** or **Copy and Delete**. It leaves the history without Undo and stays available to paste until the next copy. If you copy something else before pasting it, the clip is gone. For files, only the history entry is deleted.
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
@@ -38,6 +40,9 @@
 ## Keeping
 
 - **Coming from Maccy?** Bring its history with you, from the empty panel or from **Settings → History**: dates, pinned clips, their names and images. What Copylatch would not save stays out, and Maccy keeps everything.
+- **A backup or a new Mac.** In **Settings → History**, export a `.copylatch` file and import it again. It keeps text with its formatting, images, dates, names and the order of pinned clips. For copied files it keeps their locations and any text or picture copied with them. Move the files themselves separately. Take your settings too, from **General**.
+  - **Anyone with the file can read it.** Deleted clips and hidden keys and card numbers stay out. A key you chose to keep can be in it.
+  - Import adds to your history. Clips you already have can gain a missing name or pin. This Mac decides what to save, which apps to ignore and which keys to hide. Pinned clips can include keys and have no age or space limit. Copylatch tells you how many clips it left out.
 - **Pinned clips** stay at the top, in the order you like: drag them up or down. Click their title to fold them away.
 - **Limits by time and space.** You choose how many days to keep text, images and files, each on its own, and one maximum size for all of them. Pinned clips never expire.
 - **Clear when quitting.** Turn it on in **Settings → History**, and only pinned clips stay when you quit, log out or shut down. A crash or an update of Copylatch clears nothing. If the disk cannot be written at that moment, it tries again the next time you quit. Off at first.
@@ -74,7 +79,7 @@
 | ⌘-click | Choose one more clip, or take it back |
 | ⇧-click | With some chosen, add all those up to there. With none, the same as ⇧↩ |
 | ⇧↑ ⇧↓ | Choose one more clip above or below, or go back |
-| ⌥↩ | Paste the chosen clips one by one: each ⌘V gives the next. With ⇧ too, as plain text |
+| ⌥↩ | Paste the chosen clips one by one, or the lines of one text. With several clips, use ⇧ to switch between plain and formatted text |
 | ⌘C | Copy without pasting |
 | ⌘1 … ⌘9 | Choose one of the first nine clips |
 | ⇥ | Next filter |

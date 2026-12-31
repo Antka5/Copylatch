@@ -21,7 +21,8 @@ pub const STRINGS: Strings = Strings {
     // The panel. The five filters share one line. `app:` works in every language.
     search: "Search, or try app:safari",
     // The name of the filter button at the end of the search, which opens a menu.
-    filter_and_sort: "Filter and Sort",
+    // It says only "Filter" until the same menu can sort the list too.
+    filter_and_sort: "Filter",
     type_title: "Type",
     emails: "Email Addresses",
     colors: "Colors",
@@ -145,6 +146,12 @@ pub const STRINGS: Strings = Strings {
     // A button for them, also in their menu: from then on each ⌘V gives the next one. It
     // comes after "Paste" or "Copy", below.
     one_by_one: "Paste One by One",
+    // In the menu of a text with several lines: each ⌘V gives the next line. Then, when an
+    // app that reads all that is copied has stopped the pasting: what the footer says, and
+    // the command that goes on, in the menu of the icon and of the gear.
+    line_by_line: "Paste Line by Line",
+    go_to_next: "Go to the Next One",
+    not_moving: "Stopped by another app: go on from the menu",
 
     // Right click on a clip. "Rename" is the word of the Finder. "Copy Text" is for an
     // image with a text in it, and is a button of the preview too, next to "Save…". So is
@@ -172,6 +179,8 @@ pub const STRINGS: Strings = Strings {
     // Other actions on a single clip.
     rename: "Rename",
     show_in_history: "Show in History",
+    qr_code: "QR code",
+    copy_link: "Copy Link",
     copy_text: "Copy Text",
     copy_color: "Copy Color As",
     save_image: "Save Image…",
@@ -375,6 +384,21 @@ pub const STRINGS: Strings = Strings {
     one_year: "1 year",
     forever: "Forever",
     no_limit: "No limit",
+
+    history_file: "History file",
+    export_question: "Export the history without encryption?",
+    export_detail: "Anyone who has the file can read every clip in it. Hidden keys and card numbers stay out. Copied files are not in it: only where they are, and any text or picture that was copied with them.",
+    exporting: "Exporting…",
+    not_exported: |n| format!("Missing or incomplete because of damage or size: {n}"),
+    history_not_exported: "The history was not exported",
+    history_limits: "The settings of this Mac decide what comes in. To have the rest, change them and import again.",
+    not_history: "This file is not a Copylatch history",
+    history_newer: "This file is from a newer version of Copylatch",
+    history_update: "Update Copylatch, then try again.",
+    file_damaged: "Part of this file is damaged",
+    file_salvaged: "What could be read was imported.",
+    history_unreadable: "The file could not be read",
+    exported: |n| if n == 1 { "1 clip exported".into() } else { format!("{n} clips exported") },
 
     // For those who have Maccy, another clipboard manager: a button in the empty panel, and one
     // in Settings, History, where after "Maccy:" it says only "Import…". Then what they become,

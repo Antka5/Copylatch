@@ -4,7 +4,7 @@ use super::helpers::{
     OtherApp, copy, find, in_maccy, look_at_board, make_maccy, origin, painting, press, press_in, resized, spin,
     titles, wait, wait_long, write, written,
 };
-use super::{ALERTS, FAILED, HELPER, IMPORTED, LATER, MACCY, REHEARSAL, maccy_history};
+use super::{ALERTS, FAILED, HELPER, IMPORTED, LATER, MACCY, REFUSES, REHEARSAL, maccy_history};
 use crate::app::app;
 use crate::maccy::End;
 use crate::strings::tr;
@@ -226,6 +226,101 @@ pub(super) fn measure_large(mtm: MainThreadMarker, board: &NSPasteboard) {
     check!("a separator that would take the joined copy over 100 MB is refused", {
         !app().use_joined(&ids, Separator::Comma, false) && board.changeCount() == before
     });
+}
+
+pub(super) fn measure_lines(mtm: MainThreadMarker, board: &NSPasteboard) {
+    app().close_panel();
+    app().apply(Settings::default());
+    app().store().clear().unwrap();
+    let insert = |reps| {
+        app().store_mut().insert(&Capture { reps, ..Capture::default() }, Kind::Text, None, system::now()).unwrap().id
+    };
+    let rep = |uti: &str, data: Vec<u8>| Representation { item: 0, uti: uti.into(), data };
+    let pad = "x".repeat(997);
+    let line = |n: usize| format!("{n:03}{pad}{}", if n == 998 { "xx" } else { "" });
+    let text = (0..999).map(line).collect::<Vec<_>>().join("\n");
+    assert_eq!(text.len(), 1_000_000);
+    let id = insert(vec![rep(uti::TEXT, text.into_bytes())]);
+    let read = || autoreleasepool(|_| board.stringForType(ns_string!("public.utf8-plain-text")).map(|s| s.to_string()));
+    let left = || app().queue().left();
+    app().store().release_memory();
+    let before = in_use();
+    assert_eq!(app().use_lines(id, false), Some(true));
+    let queued = in_use() - before;
+    check!("999 lines fit in 4 MB and count as one source clip", {
+        queued < 4.0
+            && app().queue().waiting() == [id]
+            && app().menu_number() == "999"
+            && app().tip().contains(&(tr().still_to_paste)(999))
+    });
+    let mut correct = true;
+    for n in 0..999 {
+        app().set_pressing(1);
+        let expected = line(n);
+        correct &= read().as_deref() == Some(expected.as_str());
+        if !wait(mtm, &|| left() < 999 - n) {
+            correct = false;
+            break;
+        }
+        if n == 0 || n == 899 {
+            let number = app().menu_number();
+            correct &= number.chars().count() == 3 && number.trim() == if n == 0 { "998" } else { "99" };
+        }
+    }
+    let finished = in_use() - before;
+    check!("all 999 distinct lines paste in order and the last is still available", {
+        correct && left() == 0 && read().as_deref() == Some(line(998).as_str()) && finished < 3.0
+    });
+    app().queue().stop();
+    spin(mtm, 0.1);
+
+    let mut released = Vec::new();
+    for how in ["stopping", "refusing the next line", "deleting"] {
+        assert_eq!(app().use_lines(id, false), Some(true));
+        match how {
+            "stopping" => app().queue().stop(),
+            "deleting" => app().delete(&[id]),
+            _ => {
+                REFUSES.set(1);
+                app().set_pressing(1);
+                assert_eq!(read().as_deref(), Some(line(0).as_str()));
+                assert!(wait(mtm, &|| left() == 0), "the refused promise ends the queue");
+                REFUSES.set(0);
+            }
+        }
+        spin(mtm, 0.15);
+        let added = in_use() - before;
+        released.push(added);
+        check!(format!("{how} releases the queued lines"), left() == 0 && added < 3.0);
+    }
+    println!(
+        "     line queue: {queued:.2} MB waiting, {finished:.2} MB after the last line, {released:.2?} MB after cancellation"
+    );
+
+    let id =
+        insert(vec![rep(uti::TEXT, b"plain first\nplain second".to_vec()), rep(uti::HTML, vec![b'x'; 20_000_000])]);
+    app().open_panel(false);
+    app().store().release_memory();
+    let before = in_use();
+    let offered = autoreleasepool(|_| {
+        app().with_panel(|p| {
+            p.bring_back(&[id]);
+            p.chosen_menu().itemArray().iter().any(|i| i.action() == Some(objc2::sel!(pasteLines:)))
+        }) == Some(true)
+    });
+    let menu = in_use() - before;
+    let started = app().use_lines(id, false);
+    let start = in_use() - before;
+    check!("the menu and line queue need only plain bytes beside 20 MB of HTML", {
+        offered
+            && started == Some(true)
+            && left() == 2
+            && read().as_deref() == Some("plain first")
+            && menu < 8.0
+            && start < 8.0
+    });
+    println!("     with 20 MB of HTML: {menu:.2} MB for the menu, {start:.2} MB for the queue");
+    app().queue().stop();
 }
 
 /// Reads a queue of screenshots. The work is in another process: here only the image
@@ -474,9 +569,19 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     make_maccy(dir, &sql);
     let megabytes = std::fs::metadata(maccy_history().expect("its place")).map_or(0, |m| m.len()) / 1_000_000;
     let (most, longest) = (Cell::new(0.0f64), Cell::new(0.0f64));
-    let import = |clips: u64| {
+    let file = dir.join("full.copylatch");
+    #[derive(Debug, Copy, Clone, PartialEq, Eq)]
+    enum Job {
+        Maccy,
+        Save,
+        Load,
+    }
+    use Job::*;
+    let measure = |clips: u64, job: Job| {
         longest.set(0.0);
-        app().store().clear().expect("cleared");
+        if job != Save {
+            app().store().clear().expect("cleared");
+        }
         app().store().release_memory();
         ALERTS.take();
         let start = std::time::Instant::now();
@@ -493,8 +598,16 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
                 highest
             }
         });
-        app().imports().start(false);
-        while app().imports().is_running() && start.elapsed().as_secs() < 120 {
+        let begin = std::time::Instant::now();
+        // Starting a transfer is an AppKit action too. Drain its temporary objects
+        // before measuring the next one, just as the real event loop does.
+        autoreleasepool(|_| match job {
+            Maccy => app().imports().start(false),
+            Save => app().exports().start(file.clone()),
+            Load => app().imports().start_file(file.clone()),
+        });
+        longest.set(begin.elapsed().as_secs_f64() * 1000.0);
+        while (app().imports().is_running() || app().exports().is_running()) && start.elapsed().as_secs() < 120 {
             let turn = std::time::Instant::now();
             autoreleasepool(|_| {
                 let until = NSDate::dateWithTimeIntervalSinceNow(0.001);
@@ -508,11 +621,13 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
         most.set(highest.join().expect("measured"));
         spin(mtm, 0.5);
         let said = ALERTS.take();
-        if said != [(tr().imported)(clips)] {
+        let expected = if job == Save { (tr().exported)(clips) } else { (tr().imported)(clips) };
+        if said != [expected.as_str()] {
             println!("     told {said:?}");
         }
-        (said == [(tr().imported)(clips)], took)
+        (said == [expected], took)
     };
+    let import = |clips| measure(clips, Maccy);
     app().close_panel();
     // What macOS keeps for itself after the first pictures and the first alert is not of this.
     let outcome = maccy::Outcome { new: 1, left: Left::default(), end: End::Whole };
@@ -542,6 +657,39 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     check!(format!("nor does what is in use grow over {MAX_GROWTH_MB} MB"), growth < MAX_GROWTH_MB);
     check!(format!("the main thread does not stop for {MAX_STOP_MS} ms in both"), stop < MAX_STOP_MS);
 
+    let portable = |n, job, limit| {
+        let mut before = settled(mtm);
+        let start = in_use();
+        let mut held = start;
+        for run in 1..=2 {
+            let (done, took) = measure(n, job);
+            let peak = most.get() - before;
+            let stop = longest.get();
+            let after = settled(mtm);
+            let used = in_use();
+            let left = used - start;
+            let growth = used - held;
+            println!(
+                "     history file {job:?}, {n} clips #{run} in {took:.1}s, footprint {before:.1} MB, peak {peak:+.1} MB, then {after:.1} MB, longest stop {stop:.1} ms"
+            );
+            println!(
+                "     in use before {held:.2} MB, then {used:.2} MB, {growth:+.2} MB this run, {left:+.2} MB overall"
+            );
+            check!(format!("file of {n} clips, longest stop under {limit:.1} ms"), done && stop < limit);
+            let (max_peak, max_left) =
+                if n == 2 { (4.0 * 95.0, MAX_LARGE_COPY_MB) } else { (MAX_IMPORT_MB, MAX_IMPORT_LEFT_MB) };
+            check!(format!("peak adds less than {max_peak} MB"), peak < max_peak);
+            // Footprint includes freed pages. Use it for the peak, live allocations for retention.
+            check!(format!("less than {max_left} MB left in use"), left < max_left);
+            if run == 2 {
+                check!(format!("under {MAX_GROWTH_MB} MB growth in use on repeat"), growth < MAX_GROWTH_MB);
+            }
+            before = after;
+            held = used;
+        }
+    };
+    portable(1000, Save, MAX_STOP_MS);
+    portable(1000, Load, MAX_STOP_MS);
     // Four texts that are too large, and four that are nearly so.
     let large = |i: usize| {
         let half = if i <= 4 { 45_000_000 } else { 15_000_000 } + i;
@@ -556,6 +704,50 @@ pub(super) fn measure_import(mtm: MainThreadMarker, board: &NSPasteboard, dir: &
     check!(format!("and they add no more than {MAX_LARGE_IMPORT_MB} MB"), most_mb - quiet < MAX_LARGE_IMPORT_MB);
     check!(format!("nor leave more than {MAX_LARGE_COPY_MB} MB"), after - quiet < MAX_LARGE_COPY_MB);
     MACCY.set(None);
+
+    // Keep the 95 MB copies out of the measurements for Maccy.
+    app().store().clear().unwrap();
+    let mut copy_ms = 0_f64;
+    for byte in *b"ab" {
+        let c = copylatch_core::Capture {
+            reps: vec![copylatch_core::Representation { item: 0, uti: uti::TEXT.into(), data: vec![byte; 95_000_000] }],
+            ..Default::default()
+        };
+        let start = std::time::Instant::now();
+        app().store_mut().insert(&c, copylatch_core::Kind::Text, None, system::now()).unwrap();
+        copy_ms = copy_ms.max(start.elapsed().as_secs_f64() * 1000.0);
+        crate::incoming::free(c.reps.into_iter().next().unwrap().data);
+    }
+    portable(2, Save, MAX_STOP_MS);
+    portable(2, Load, copy_ms * 1.3);
+
+    // Per-format allocations and per-step scans used to dwarf the actual data.
+    app().store().clear().unwrap();
+    let now = system::now();
+    for i in 0..5008 {
+        let reps = if i < 8 {
+            (0..20_000)
+                .map(|item| copylatch_core::Representation { item, uti: uti::TEXT.into(), data: vec![b'a' + i as u8] })
+                .collect()
+        } else {
+            vec![copylatch_core::Representation {
+                item: 0,
+                uti: uti::TEXT.into(),
+                data: format!("tiny {i}").into_bytes(),
+            }]
+        };
+        let c = copylatch_core::Capture { reps, ..Default::default() };
+        app().store_mut().insert(&c, copylatch_core::Kind::Text, None, now).unwrap();
+    }
+    app().open_settings();
+    let prefs = app().prefs().unwrap();
+    prefs.select_tab(2);
+    spin(mtm, 0.4);
+    portable(5008, Save, MAX_STOP_MS);
+    portable(5008, Load, MAX_STOP_MS);
+    prefs.select_tab(0);
+    prefs.window().close();
+    std::fs::remove_file(&file).unwrap();
 }
 
 /// A thousand clips, a hundred of them Retina screenshots, then forty openings

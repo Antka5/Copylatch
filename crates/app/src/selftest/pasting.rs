@@ -462,6 +462,253 @@ fn perform(menu: &NSMenu, action: Sel) -> bool {
     true
 }
 
+pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
+    unpin_all();
+    app().clear();
+    app().apply(Settings::default());
+    let text = |s: &str| {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+        newest()
+    };
+    let original = "alpha\r\n\t \r bravo \t\ncharlie\u{2028}delta";
+    let id = text(original);
+    let read = || board.stringForType(&NSString::from_str(uti::TEXT)).map(|s| s.to_string()).unwrap_or_default();
+    let action = sel!(pasteLines:);
+    let next = sel!(skipPasting:);
+    let stop = sel!(stopPasting:);
+    let option = NSEventModifierFlags::Option;
+    let left = || app().queue().left();
+    let marked = |suffix: &str| crate::pasteboard::types(board).iter().any(|t| t.ends_with(suffix));
+    let enter = |flags| press(mtm, 36, "\r", flags);
+    let offered = |id| menu_for(&[id]).itemArray().iter().any(|item| item.action() == Some(action));
+    let start = || assert!(perform(&menu_for(&[id]), action), "offered the line paste");
+    let paste = |expected: &str| {
+        let before = left();
+        app().set_pressing(1);
+        let got = read();
+        got == expected && wait(mtm, &|| left() < before)
+    };
+    check!("a multiline text has a line-by-line menu item", offered(id));
+    enter(option);
+    check!("option-return offers the first nonblank line", left() == 4 && paste("alpha"));
+    let count = board.changeCount();
+    let late = read() == "alpha";
+    app().set_pressing(1);
+    let repeats = read() == "alpha" && left() == 3;
+    check!("a late reader can make an immediate paste repeat the previous line", {
+        late && repeats && wait(mtm, &|| board.changeCount() != count) && left() == 3
+    });
+    check!("the remaining lines still paste in order", {
+        paste(" bravo \t")
+            && paste("charlie")
+            && paste("delta")
+            && left() == 0
+            && read() == "delta"
+            && app().on_pasteboard().is_none()
+            && titles("").len() == 1
+    });
+    app().queue().stop();
+
+    for (direct, permitted) in [(false, true), (true, false), (true, true)] {
+        app().apply(Settings { paste_directly: direct, ..Settings::default() });
+        app().set_may_paste(permitted);
+        for how in ["menu", "VoiceOver", "option-return", "command-option-return"] {
+            let menu = menu_for(&[id]);
+            let count = app().times_pasted();
+            match how {
+                "menu" => {
+                    perform(&menu, action);
+                }
+                "VoiceOver" => {
+                    let actions = app().with_panel(|p| p.spoken_actions(id)).expect("the panel");
+                    let chosen =
+                        actions.iter().find(|a| a.name().to_string() == tr().line_by_line).expect("the action");
+                    // SAFETY: the handler belongs to the retained Accessibility action.
+                    unsafe { &*chosen.handler() }.call(());
+                    wait(mtm, &|| left() == 4);
+                }
+                "option-return" => enter(option | NSEventModifierFlags::Shift),
+                _ => enter(option | NSEventModifierFlags::Command),
+            }
+            let expected = u32::from(direct && permitted && how != "command-option-return");
+            let expect_settings = direct && !permitted && how == "menu";
+            let prefs = app().prefs();
+            let showed_settings = prefs.as_ref().is_some_and(|p| p.window().isVisible());
+            if let Some(prefs) = prefs.filter(|_| showed_settings) {
+                prefs.window().close();
+            }
+            check!(format!("first line from {how}, direct={direct}, permitted={permitted}"), {
+                wait(mtm, &|| !app().is_pasting())
+                    && app().times_pasted() == count + expected
+                    && left() == 4
+                    && paste("alpha")
+                    && showed_settings == expect_settings
+            });
+            app().queue().stop();
+        }
+    }
+    app().set_may_paste(true);
+    app().apply(Settings::default());
+
+    // The board alone would read every item of a clip at once.
+    let piece = |n: usize| {
+        let item = board.pasteboardItems().filter(|all| n < all.len()).map(|all| all.objectAtIndex(n));
+        item.and_then(|i| i.stringForType(&NSString::from_str(uti::TEXT))).map(|s| s.to_string()).unwrap_or_default()
+    };
+    let stall = |expected: &str| {
+        for n in 0..4 {
+            let count = board.changeCount();
+            app().set_pressing(0);
+            if piece(0) != expected || !wait(mtm, &|| board.changeCount() != count || app().queue().stuck()) {
+                return false;
+            }
+            if app().queue().stuck() != (n == 3) {
+                return false;
+            }
+        }
+        true
+    };
+    start();
+    check!("the fourth look marks a stalled line while keeping it pasteable", {
+        stall("alpha")
+            && app().menu_number() == "4!"
+            && app().tip().contains(tr().not_moving)
+            && left() == 4
+            && read() == "alpha"
+    });
+    app().open_panel(false);
+    check!("the footer explains the stall and both menus offer Next above Stop", {
+        app().with_panel(|p| p.footer_text()).as_deref() == Some(tr().not_moving)
+            && [&app().icon_menu(), &app().gear_menu()].iter().all(|menu| {
+                let actions = items(menu);
+                actions.windows(2).any(|pair| pair[0].0 == tr().go_to_next && pair[1].0 == tr().stop_one_by_one)
+            })
+    });
+    check!("Next resumes line pasting", {
+        perform(&app().gear_menu(), next) && app().menu_number() == "3" && paste(" bravo \t") && paste("charlie")
+    });
+    spin(mtm, 1.05);
+    check!("Next on the last stalled line leaves that line and clears the number", {
+        stall("delta")
+            && perform(&app().icon_menu(), next)
+            && read() == "delta"
+            && left() == 0
+            && app().menu_number().is_empty()
+            && !marked("TransientType")
+    });
+
+    let one = text("only one line");
+    for bad in [one, text(&"line\n".repeat(1_000)), text(&"xy".repeat(500_001)), text("https://example.com")] {
+        check!(format!("ineligible clip {bad} has no line action"), !offered(bad));
+    }
+    let key = "-----BEGIN PRIVATE KEY-----\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/\n-----END PRIVATE KEY-----";
+    let hidden = text(key);
+    check!("a hidden multiline key has no line action", {
+        app().store().is_hidden(hidden).unwrap_or(false) && !offered(hidden)
+    });
+    menu_for(&[one]);
+    enter(option);
+    check!("an ineligible clip still uses the ordinary paste pathway", left() == 0 && read() == "only one line");
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"one\ntwo")], &[(uti::HTML, b"<b>three</b>")]]);
+    check!("a clip with an HTML-only item has no line action", !offered(newest()));
+    let picture = painting(36, 27, 1, NSBitmapImageFileType::PNG);
+    copy(mtm, board, "Preview", &[&[(uti::PNG, &picture)]]);
+    check!("a picture has no line action", !offered(newest()));
+
+    app().collect();
+    text(original);
+    check!("one collected text is pasted whole", {
+        perform(&app().icon_menu(), sel!(pasteInOrder:)) && left() == 0 && read() == original
+    });
+    app().collect();
+    text("collected copy");
+    let menu = menu_for(&[id]);
+    REFUSES.set(1);
+    check!(
+        "a refused line queue leaves collection active",
+        perform(&menu, action) && app().collecting_text().is_some()
+    );
+    REFUSES.set(0);
+    check!("starting a line queue successfully ends collection", {
+        perform(&menu, action) && left() == 4 && app().collecting_text().is_none()
+    });
+    let beeps = app().beeps();
+    app().collect();
+    check!("collecting cannot replace a live line queue", left() == 4 && app().beeps() == beeps + 1);
+    app().queue().stop();
+
+    check!("a whole-clip queue can also recover from a stall", {
+        app().use_in_turn(&[one, id], false, false)
+            && stall("only one line")
+            && perform(&app().icon_menu(), next)
+            && left() == 1
+            && paste(original)
+    });
+    app().queue().stop();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"first item")], &[(uti::TEXT, b"second item")]]);
+    let two = newest();
+    check!("a paste that asks for another item still moves a stalled queue", {
+        let stalled = app().use_in_turn(&[two, one], false, false) && stall("first item");
+        app().set_pressing(1);
+        stalled
+            && piece(1) == "second item"
+            && wait(mtm, &|| left() == 1)
+            && !app().queue().stuck()
+            && paste("only one line")
+    });
+    app().queue().stop();
+    start();
+    assert!(stall("alpha"), "stalled the line queue");
+    let saved_menu = app().icon_menu();
+    write_items(board, &[&[(uti::TEXT, b"new external copy")]]);
+    check!("a stale Next menu never replaces a newer copy", {
+        perform(&saved_menu, next) && read() == "new external copy" && left() == 0
+    });
+
+    let card = "4539 1488 0343 6467";
+    let card_clip = text(&format!("heading\n{card}"));
+    for (at_card, hides) in [(false, true), (true, true), (true, false)] {
+        app().apply(Settings { hide_secrets: hides, ..Settings::default() });
+        let begun = perform(&menu_for(&[card_clip]), action) && (!at_card || paste("heading"));
+        check!(format!("stopping on a card={at_card}, with hiding={hides}"), {
+            begun
+                && perform(&app().icon_menu(), stop)
+                && left() == 0
+                && !marked("TransientType")
+                && marked("ConcealedType") == (at_card && hides)
+                && read() == if at_card { card } else { "heading" }
+                && app().on_pasteboard().is_none()
+                && app().menu_number().is_empty()
+        });
+    }
+    start();
+    app().open_panel(false);
+    app().delete(&[id]);
+    check!("an undoable deletion leaves the lines in order", paste("alpha") && left() == 3);
+    app().close_panel();
+    check!("closing commits the deletion and leaves the current line", {
+        wait(mtm, &|| left() == 0) && !marked("TransientType") && read() == " bravo \t"
+    });
+    let id = text(original);
+    let restart = || assert!(perform(&menu_for(&[id]), action), "offered the line paste again");
+    restart();
+    let note = unsafe { NSNotification::notificationWithName_object(ns_string!("TestLeaving"), None) };
+    // SAFETY: the termination handler takes one notification argument.
+    let (): () = unsafe { msg_send![app(), leaving: &*note] };
+    check!(
+        "quitting leaves the current line without a promise",
+        left() == 0 && read() == "alpha" && !marked("TransientType")
+    );
+    restart();
+    app().clear();
+    check!(
+        "clearing also leaves the current line without a promise",
+        left() == 0 && read() == "alpha" && !marked("TransientType")
+    );
+    app().apply(Settings::default());
+    app().close_panel();
+}
+
 /// Choices for a joined copy, and saving another clip without writing to the pasteboard.
 pub(super) fn joined(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     fn submenu(menu: &NSMenu) -> Option<Retained<NSMenu>> {

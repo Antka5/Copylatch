@@ -162,11 +162,14 @@ impl Capture {
     }
 
     /// The same for a hidden clip when the text does not say what is hidden, such as a key in
-    /// the address of a link: everything that was copied counts, and in which item it was.
+    /// the address of a link: everything that was copied counts, and with what else it was in
+    /// an item. Items count from 0, as in a history file, also when nothing was kept of one.
     pub(crate) fn whole_fingerprint(&self) -> [u8; 32] {
         let mut h = Sha256::new();
+        let (mut item, mut last) = (0, None);
         for r in &self.reps {
-            h.update(format!("{}\0{}\0{}\0", r.item, r.uti, r.data.len()));
+            item += u32::from(last.replace(r.item).is_some_and(|l| l != r.item));
+            h.update(format!("{item}\0{}\0{}\0", r.uti, r.data.len()));
             h.update(&r.data);
         }
         h.finalize().into()
@@ -294,8 +297,12 @@ pub fn is_image(uti: &str) -> bool {
     uti::IMAGES.contains(&uti)
 }
 
-fn is_web(s: &str) -> bool {
-    text::is_link(s) && text::host(s).is_some()
+pub fn is_web(s: &str) -> bool {
+    let s = s.trim();
+    text::is_link(s)
+        && s.split_once("://")
+            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        && text::host(s).is_some()
 }
 
 /// Text that can be read from HTML without rendering the document.

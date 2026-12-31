@@ -243,13 +243,18 @@ pub fn prepare(mut capture: Capture, paged: Vec<usize>) -> Copy {
             free(std::mem::replace(&mut r.data, png));
         }
     }
+    let thumb = thumbnail(&capture);
+    Copy { capture, kind: Kind::Image, thumb, paged }
+}
+
+pub fn thumbnail(capture: &Capture) -> Option<Thumbnail> {
     let thumb = capture.image().and_then(|r| images::scaled(&r.data, THUMBNAIL_PIXELS)).map(|s| Thumbnail {
         png: s.png,
         width: s.width,
         height: s.height,
     });
     system::trim_memory();
-    Copy { capture, kind: Kind::Image, thumb, paged }
+    thumb
 }
 
 /// One of the things copied together, and the formats it has.

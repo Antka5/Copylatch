@@ -127,6 +127,8 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "コピーして削除",
     rename: "名称変更",
     show_in_history: "履歴に表示",
+    qr_code: "QRコード",
+    copy_link: "リンクをコピー",
     copy_text: "テキストをコピー",
     copy_color: "カラーを別の形式でコピー",
     save_image: "画像を保存…",

@@ -986,6 +986,16 @@ define_class!(
             });
         }
 
+        #[unsafe(method(copyCode:))]
+        fn copy_code(&self, by: Option<&AnyObject>) {
+            self.act(by, |id| {
+                self.try_with(&[id], |_| {
+                    let codes = app().store().codes(id).ok().flatten();
+                    codes.is_some_and(|links| app().copy_from(id, links))
+                });
+            });
+        }
+
         #[unsafe(method(copyImageText:))]
         fn copy_image_text(&self, by: Option<&AnyObject>) {
             self.act(by, |id| {
@@ -4074,6 +4084,9 @@ impl Panel {
         }
         if clip.kind == Kind::Image && app().store().has_image_text(id).unwrap_or(false) {
             add(tr().copy_text, "text.viewfinder", sel!(copyImageText:));
+        }
+        if clip.kind == Kind::Image && clip.hidden.is_none() && app().store().codes(id).ok().flatten().is_some() {
+            add(tr().copy_link, "link", sel!(copyCode:));
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         self.add_pin(menu, &[id], clip.pinned);

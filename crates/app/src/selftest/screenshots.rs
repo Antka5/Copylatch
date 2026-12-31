@@ -170,7 +170,7 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
     let clip = Capture { reps: reps.into(), app_name: Some("Safari".into()), ..Capture::default() };
     let (clip, kind) = clip.normalize().expect("an image");
     let image = store.insert(&clip, kind, None, at - 1).expect("stored").id;
-    store.set_image_text(image, Some("Testo")).expect("stored");
+    store.set_image_text(image, Some("Testo"), "https://example.org/1\nhttps://example.org/2").expect("stored");
     // Enough of them not to be all listed when they are selected together.
     for i in 1..=12 {
         let (uti, kind) = if i == 1 { (uti::PNG, Kind::Image) } else { (uti::TEXT, Kind::Text) };

@@ -381,7 +381,7 @@ mod tests {
                     5 => {
                         let (c, k) = clip(uti::PNG, say(3).into_bytes(), "Preview");
                         let id = s.insert(&c, k, None, at).unwrap().id;
-                        s.set_image_text(id, Some(&say(5))).unwrap();
+                        s.set_image_text(id, Some(&say(5)), "").unwrap();
                     }
                     6 => s.set_name(any, &say(2)).unwrap(),
                     7 => s.set_pinned(any, step % 3 > 0).unwrap(),

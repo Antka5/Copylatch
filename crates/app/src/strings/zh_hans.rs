@@ -127,6 +127,8 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "拷贝并删除",
     rename: "重新命名",
     show_in_history: "在历史记录中显示",
+    qr_code: "二维码",
+    copy_link: "拷贝链接",
     copy_text: "拷贝文本",
     copy_color: "拷贝颜色为",
     save_image: "存储图片…",

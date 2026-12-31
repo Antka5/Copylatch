@@ -153,7 +153,7 @@ impl Store {
     /// Takes everything from a clip but its contents, which are too large for a step.
     fn start_leaving(&self, id: i64) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
-        for table in ["search", "texts", "thumbs"] {
+        for table in ["search", "texts", "codes", "thumbs"] {
             tx.execute(&format!("DELETE FROM {table} WHERE clip = ?1"), [id])?;
         }
         let there = tx.execute(

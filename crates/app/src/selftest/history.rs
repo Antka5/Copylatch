@@ -1325,6 +1325,7 @@ pub(super) fn deleting_lately(mtm: MainThreadMarker, board: &NSPasteboard, dir: 
         "thumb01357824680",
         "words01357824680",
         "search1357824680",
+        "https://example.org/code1357824680",
     ];
     let page = format!("https://example.com/{}", marks[1]);
     let body = marks[0].repeat(2048);
@@ -1334,7 +1335,7 @@ pub(super) fn deleting_lately(mtm: MainThreadMarker, board: &NSPasteboard, dir: 
     let picture = painting(256, 256, 22, NSBitmapImageFileType::PNG);
     copy(mtm, board, "Safari", &[&[(uti::PNG, &picture)]]);
     let image = newest();
-    app().store().set_image_text(image, Some(marks[4])).unwrap();
+    app().store().set_image_text(image, Some(marks[4]), marks[6]).unwrap();
     meddle(
         dir,
         &format!(
@@ -1343,7 +1344,7 @@ pub(super) fn deleting_lately(mtm: MainThreadMarker, board: &NSPasteboard, dir: 
         ),
     );
     let traces = || {
-        let mut found = [false; 6];
+        let mut found = [false; 7];
         for file in std::fs::read_dir(dir).unwrap().flatten().filter(|f| f.path().is_file()) {
             let bytes = std::fs::read(file.path()).unwrap();
             for (i, mark) in marks.iter().enumerate() {
@@ -1354,14 +1355,14 @@ pub(super) fn deleting_lately(mtm: MainThreadMarker, board: &NSPasteboard, dir: 
     };
     app().store().release_memory();
     let before = traces();
-    check!(format!("all six marks are present first {before:?}"), before == [true; 6]);
+    check!(format!("all seven marks are present first {before:?}"), before == [true; 7]);
     choose(0, true);
     wait(mtm, &|| app().deleted().is_empty());
     app().store().release_memory();
     let after = traces();
     check!(
-        format!("no text, page, name, thumbnail, image text or search words in the files {after:?}"),
-        rows().is_empty() && after == [false; 6]
+        format!("no text, page, name, thumbnail, image text, code or search words in the files {after:?}"),
+        rows().is_empty() && after == [false; 7]
     );
 
     let [first, middle, last] = ["uno", "due", "tre"].map(text);

@@ -73,11 +73,16 @@ impl Facts {
 
 /// Copies clips and settings into a new history. What cannot be read is left out, and an
 /// error means that the new one cannot be written. Nothing changes in the damaged one.
-pub(crate) fn rescue(damaged: &Path, new: &mut Connection, now: i64) -> Result<Rescued> {
+/// Keys are hidden if its settings say so, or if `hide` does.
+pub(crate) fn rescue(damaged: &Path, new: &mut Connection, now: i64, hide: bool) -> Result<Rescued> {
     let Ok(old) = Connection::open_with_flags(damaged, OpenFlags::SQLITE_OPEN_READ_ONLY) else {
         return Ok(Rescued::default());
     };
     let (settings, mark) = settings(&old, new)?;
+    if hide {
+        // Before any clip: they are filtered by what is written here.
+        new.execute("INSERT OR REPLACE INTO settings VALUES('hide_secrets', '1')", [])?;
+    }
     let manual = mark.as_ref().is_some_and(|s| !s.starts_with('+'));
     let last_too = mark.map(|s| s.parse().unwrap_or(0));
 
@@ -247,7 +252,19 @@ fn clip(
     }
     // One that is missing is read again.
     if let Some(found) = one::<String>(old, "SELECT text FROM texts WHERE clip = ?1", id) {
-        let folded = text::fold(text::prefix(&found, text::SEARCH_CHARS));
+        let mut codes = String::new();
+        if f.kind == Kind::Image
+            && let Some(raw) = one::<String>(old, "SELECT text FROM codes WHERE clip=?1", id)
+        {
+            let hide = new
+                .query_row("SELECT value FROM settings WHERE key='hide_secrets'", [], |r| r.get::<_, String>(0))
+                .map_or(true, |v| v != "0");
+            codes = crate::reading::addresses(raw.split('\n'), hide);
+            if !codes.is_empty() {
+                new.execute("INSERT INTO codes VALUES(?1,?2)", params![id, codes])?;
+            }
+        }
+        let folded = crate::store::image_search(&found, &codes);
         new.execute("INSERT INTO texts VALUES(?1, 1, ?2, ?3)", params![id, folded, found])?;
     }
     crate::store::fill(new, id, &c)?;

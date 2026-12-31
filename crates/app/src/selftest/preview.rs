@@ -119,6 +119,36 @@ fn read_all(mtm: MainThreadMarker) -> bool {
     })
 }
 
+/// Real QR symbols on a made-up page, with or without printed words.
+fn qr(payloads: &[&str], caption: &str) -> Vec<u8> {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::NSData;
+    drawing(960, 540, NSBitmapImageFileType::PNG, || {
+        NSColor::whiteColor().set();
+        NSBezierPath::fillRect(crate::views::rect(0., 0., 960., 540.));
+        let class = AnyClass::get(c"CIFilter").expect("Core Image");
+        for (i, payload) in payloads.iter().enumerate() {
+            // SAFETY: Core Image's QR generator takes bytes and produces a CIImage.
+            unsafe {
+                let filter: Retained<AnyObject> =
+                    msg_send![class, filterWithName: &*NSString::from_str("CIQRCodeGenerator")];
+                let _: () = msg_send![&*filter, setValue: &*NSData::with_bytes(payload.as_bytes()), forKey: &*NSString::from_str("inputMessage")];
+                let image: Retained<AnyObject> = msg_send![&*filter, outputImage];
+                let rep: Retained<NSBitmapImageRep> =
+                    msg_send![msg_send![objc2::class!(NSBitmapImageRep), alloc], initWithCIImage: &*image];
+                rep.drawInRect(crate::views::rect(80. + i as f64 * 480., 80., 320., 320.));
+            }
+        }
+        use objc2_app_kit::NSStringDrawing;
+        let font: Retained<AnyObject> = objc2_app_kit::NSFont::systemFontOfSize(38.).into();
+        // SAFETY: the font attribute takes an NSFont.
+        unsafe {
+            let attrs = objc2_foundation::NSDictionary::from_slices(&[objc2_app_kit::NSFontAttributeName], &[&*font]);
+            NSString::from_str(caption).drawAtPoint_withAttributes(NSPoint::new(60., 450.), Some(&attrs));
+        }
+    })
+}
+
 /// Reads text in made-up images, with the real process that does it.
 pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().store().clear().expect("cleared");
@@ -222,6 +252,134 @@ pub(super) fn reading(mtm: MainThreadMarker, board: &NSPasteboard) {
     check!("so is a text on nothing, dark or light", found("trasparente") == [glass, clear]);
     check!("a damaged image is not a problem", store(broken) == (true, false));
 
+    let url = "https://example.org/primavera";
+    app().reader().hold(true);
+    let code = copy_png(&qr(&[url], ""));
+    app().open_panel(false);
+    app().with_panel(|p| p.clip_menu(1));
+    check!("the preview is open before reading", preview(mtm).is_some());
+    app().reader().hold(false);
+    check!("a QR code alone is searchable", read_all(mtm) && found("primavera") == [code]);
+    preview(mtm);
+    let content = app().with_panel(|p| p.windows().1).flatten().expect("preview").contentView().expect("contents");
+    let fact = find::<NSTextField>(&content).iter().any(|f| f.stringValue().to_string() == url);
+    let button = find::<NSButton>(&content).iter().any(|b| b.title().to_string() == tr().copy_link);
+    check!("the open preview gains the address and its button", fact && button && !store(code).1);
+    let menu = app().with_panel(|p| p.clip_menu(1)).expect("menu");
+    let entries = items(&menu);
+    check!("no opening the code", !entries.iter().any(|i| i.1 == "openSource:"));
+    if let Some(index) = entries.iter().position(|i| i.1 == "copyCode:") {
+        menu.performActionForItemAtIndex(index as isize);
+    }
+    check!(
+        "copy just the address",
+        board.stringForType(&NSString::from_str(uti::TEXT)).is_some_and(|s| s.to_string() == url)
+    );
+    app().close_panel();
+    let other = "https://example.org/inverno";
+    let both = copy_png(&qr(&[url, other], "Archivio 2026"));
+    check!("words and both links are searchable", read_all(mtm) && found("archivio primavera inverno") == [both]);
+    let codes = app().store().codes(both).unwrap().unwrap_or_default();
+    check!("Copy Text stays separate", text_of(both) == "Archivio 2026" && codes.lines().count() == 2);
+    app().open_panel(false);
+    let menu = app().with_panel(|p| p.clip_menu(1)).unwrap();
+    let entries = items(&menu);
+    check!(
+        "Copy Link follows Copy Text",
+        entries.get(1..3).is_some_and(|pair| pair[0].1 == "copyImageText:" && pair[1].1 == "copyCode:")
+    );
+    if let Some(index) = entries.iter().position(|i| i.1 == "copyCode:") {
+        menu.performActionForItemAtIndex(index as isize);
+    }
+    check!(
+        "both links, one per line",
+        board.stringForType(&NSString::from_str(uti::TEXT)).is_some_and(|s| s.to_string() == codes)
+    );
+    app().close_panel();
+
+    *super::LAUNCHES.lock().unwrap() = Some(|l| l.arguments.push("--fail-codes".into()));
+    let failed = copy_png(&qr(&[url], "Solo parole"));
+    check!(
+        "a failed code request keeps the words",
+        read_all(mtm) && text_of(failed) == "Solo parole" && app().store().codes(failed).unwrap().is_none()
+    );
+    *super::LAUNCHES.lock().unwrap() = None;
+    let wifi = "WIFI:S:private;T:WPA;P:orchid784512;;";
+    let refused = copy_png(&qr(&[wifi], ""));
+    check!("a Wi-Fi code has no address", read_all(mtm) && app().store().codes(refused).unwrap().is_none());
+    app().open_panel(false);
+    let menu = app().with_panel(|p| p.clip_menu(1)).unwrap();
+    preview(mtm);
+    let content = app().with_panel(|p| p.windows().1).flatten().unwrap().contentView().unwrap();
+    check!(
+        "no fact or command for Wi-Fi",
+        !items(&menu).iter().any(|i| i.1 == "copyCode:")
+            && !find::<NSButton>(&content).iter().any(|b| b.title().to_string() == tr().copy_link)
+            && !find::<NSTextField>(&content).iter().any(|f| f.stringValue().to_string() == tr().qr_code)
+    );
+    app().close_panel();
+    let on_disk = |needle: &str| {
+        let file = app().store().file().expect("private history");
+        let wal = std::path::PathBuf::from(format!("{}-wal", file.display()));
+        let contains = |bytes: Vec<u8>| bytes.windows(needle.len()).any(|w| w == needle.as_bytes());
+        contains(std::fs::read(file).expect("database")) || (wal.exists() && contains(std::fs::read(wal).expect("log")))
+    };
+    check!("no decoded Wi-Fi password in the history or its log", !on_disk("orchid784512"));
+
+    // Deleted while it is read, and not the newest any more.
+    let link = "https://example.org/ormeggio";
+    let late = copy_png(&qr(&[link], "Ancora 5821"));
+    let newer = copy_png(&page(&["Veliero 63"]));
+    app().open_panel(false);
+    let reading = app().reader().is_busy() && !store(late).0;
+    app().delete(&[late]);
+    check!("a picture is deleted while it is read", reading && app().deleted().contains(&late));
+    check!("the next one is read", wait_long(mtm, &|| !app().reader().is_busy() && found("veliero") == [newer]));
+    check!(
+        "nothing read in the deleted one is in the file",
+        !store(late).0 && !on_disk("5821") && !on_disk("example.org/ormeggio")
+    );
+    app().reader().read_others();
+    check!("nor is it read again while it is deleted", !app().reader().is_busy());
+    app().undo();
+    check!("brought back, it is read again", wait_long(mtm, &|| found("ancora ormeggio") == [late]));
+    check!(
+        "words and link",
+        text_of(late) == "Ancora 5821" && app().store().codes(late).unwrap().as_deref() == Some(link)
+    );
+    app().close_panel();
+    // Deleted before its turn, with nothing else to read.
+    app().reader().hold(true);
+    let waiting = copy_png(&page(&["Timone 41"]));
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"dopo")]]);
+    app().reader().hold(false);
+    app().open_panel(false);
+    app().delete(&[waiting]);
+    app().reader().read_others();
+    check!("a deleted picture waits", !app().reader().is_busy() && !store(waiting).0);
+    app().undo();
+    check!("and has its turn when it is back", read_all(mtm) && found("timone") == [waiting]);
+    app().close_panel();
+
+    let token = format!("ghp_{}", "a2bzKx94Q".repeat(4));
+    let key = format!("https://example.org/{token}");
+    let query = "https://example.org/?password=orchid7";
+    for hide in [true, false] {
+        app().apply(Settings { hide_secrets: hide, ..app().settings() });
+        let id = copy_png(&qr(&[&key, query], if hide { "Uno" } else { "Due" }));
+        check!("the two codes were read", read_all(mtm));
+        let links = app().store().codes(id).unwrap().unwrap_or_default();
+        for url in [query, key.as_str()] {
+            copy(mtm, board, "Notes", &[&[(uti::TEXT, url.as_bytes())]]);
+            let hidden = app().store().is_hidden(newest()).unwrap();
+            check!(
+                "the same links stay in clear when read or copied",
+                hidden == (hide && url == key) && links.lines().any(|l| l == url) != hidden
+            );
+        }
+        check!("only an unhidden key is on disk", on_disk(&token) != hide);
+    }
+    app().apply(Settings { hide_secrets: true, ..app().settings() });
     app().apply(Settings { read_images: false, ..app().settings() });
     let ignored = copy_png(&page(&["non leggermi"]));
     app().reader().read_others();

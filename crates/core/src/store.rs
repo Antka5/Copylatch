@@ -13,6 +13,7 @@ use crate::{
 };
 use rusqlite::{Connection, MAIN_DB, OptionalExtension, Result, TransactionBehavior, params};
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{OpenOptions, Permissions};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
@@ -42,7 +43,7 @@ const MAX_TRIES: u32 = 3;
 /// Those already released never change. The versions before must be able to use what
 /// a new one leaves, for whoever goes back: they fill `reps`, `search` and `thumbs`
 /// without naming the columns, so only `clips` can have more of them.
-pub(crate) const STEPS: [&str; 3] = [
+pub(crate) const STEPS: [&str; 4] = [
     "
 CREATE TABLE clips(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -89,7 +90,19 @@ CREATE TABLE texts(
     text TEXT
 );
 ",
+    "CREATE TABLE codes(clip INTEGER PRIMARY KEY REFERENCES clips(id) ON DELETE CASCADE, text TEXT NOT NULL);",
 ];
+
+pub const HISTORY_VERSION: i64 = STEPS.len() as i64;
+
+pub(crate) fn image_search(found: &str, codes: &str) -> String {
+    let mut folded = text::fold(text::prefix(found, text::SEARCH_CHARS));
+    if !codes.is_empty() {
+        folded.push('\n');
+        folded.push_str(&text::fold(codes));
+    }
+    folded
+}
 
 pub struct Store {
     pub(crate) db: Connection,
@@ -278,7 +291,8 @@ impl Store {
         let partial = path.with_extension(PARTIAL);
         let found = remove_with_log(&partial).and_then(|()| {
             let mut new = Store::open(&partial)?;
-            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now)? };
+            let hide = settings.is_some_and(|s| s.hide_secrets);
+            let found = if is_empty(path) { Rescued::default() } else { rescue(path, &mut new.db, now, hide)? };
             // Neither a stale backup nor a damaged history may turn on automatic deletion alone.
             if let Some(mut copy) = settings.cloned() {
                 copy.clear_on_quit &= new.settings()?.clear_on_quit;
@@ -708,15 +722,21 @@ impl Store {
     /// The next image to read: the last one copied, and after all the others those that
     /// already failed.
     pub fn unread_image(&self) -> Result<Option<i64>> {
+        self.unread_image_but(&HashSet::new())
+    }
+
+    /// The same, without those that are deleted and can still come back.
+    pub fn unread_image_but(&self, deleted: &HashSet<i64>) -> Result<Option<i64>> {
         self.db
             .prepare_cached(&format!(
                 "SELECT c.id FROM clips c LEFT JOIN texts t ON t.clip = c.id
                  WHERE c.kind = ?1 AND t.text IS NULL AND COALESCE(t.tries, 0) < ?2 AND {}
-                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC LIMIT 1",
+                 ORDER BY COALESCE(t.tries, 0), c.last_at DESC, c.id DESC",
                 self.there("c")
             ))?
-            .query_row(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))
-            .optional()
+            .query_map(params![Kind::Image as i64, MAX_TRIES], |r| r.get(0))?
+            .find(|id| !id.as_ref().is_ok_and(|id| deleted.contains(id)))
+            .transpose()
     }
 
     /// Whether reading an image went wrong at least once, and never went well.
@@ -756,14 +776,29 @@ impl Store {
 
     /// Keeps the text found in an image, which may be empty. Nothing means that it could
     /// not be read. The clip may be gone in the meantime.
-    pub fn set_image_text(&self, id: i64, found: Option<&str>) -> Result<()> {
-        let folded = found.map(|t| text::fold(text::prefix(t, text::SEARCH_CHARS)));
+    pub fn set_image_text(&self, id: i64, found: Option<&str>, codes: &str) -> Result<()> {
+        let folded = found.map(|t| image_search(t, codes));
         let sql = format!(
             "INSERT INTO texts(clip, tries, folded, text) SELECT id, 1, ?2, ?3 FROM clips WHERE id = ?1 AND {}
              ON CONFLICT(clip) DO UPDATE SET tries = tries + 1, folded = excluded.folded, text = excluded.text",
             self.there("clips")
         );
-        self.db.execute(&sql, params![id, folded, found]).map(drop)
+        let tx = self.db.unchecked_transaction()?;
+        if tx.execute(&sql, params![id, folded, found])? != 0 {
+            tx.execute("DELETE FROM codes WHERE clip=?1", [id])?;
+            if found.is_some() && !codes.is_empty() {
+                tx.execute("INSERT INTO codes VALUES(?1,?2)", params![id, codes])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// The addresses in a picture, separate from the words printed on it.
+    pub fn codes(&self, id: i64) -> Result<Option<String>> {
+        if !self.has(id)? {
+            return Ok(None);
+        }
+        self.db.prepare_cached("SELECT text FROM codes WHERE clip=?1")?.query_row([id], |r| r.get(0)).optional()
     }
 
     /// The text inside an image, if there is any.

@@ -129,6 +129,8 @@ pub const STRINGS: Strings = Strings {
     copy_and_delete: "Copia ed elimina",
     rename: "Rinomina",
     show_in_history: "Mostra nella cronologia",
+    qr_code: "Codice QR",
+    copy_link: "Copia link",
     copy_text: "Copia testo",
     copy_color: "Copia colore come",
     save_image: "Salva immagine…",

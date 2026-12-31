@@ -32,6 +32,7 @@
 - **Correggi prima di incollare:** ⌘E apre un testo o un link in una piccola finestra. Lo modifichi, poi lo incolli o lo salvi al posto di quello vecchio.
 - **Immagini** che si ingrandiscono quando ci passi sopra, da trascinare in altre app o salvare come file.
 - **Condivisione** con AirDrop, Messaggi, Mail e le altre app del menu di condivisione del Mac: fai clic destro su un elemento e scegli **Condividi…**
+- **Apri con.** Fai clic destro su un’immagine, un file o un link per scegliere un’app. Con VoiceOver, premi ⌃↩ per aprire il menu dell’elemento e raggiungere il sottomenu. Copylatch dà all’app una copia dell’immagine. Per conservare le modifiche, salvale da un’altra parte. I file si aprono dove si trovano, come nel Finder.
 - **Nessun permesso.** Scegli un elemento e viene copiato, con o senza formattazione, pronto da incollare. Se lo attivi, può anche incollare da sola.
 - **Non trovi l’icona?** Apri di nuovo Copylatch dal Finder o da Spotlight, e si apre il pannello.
 

@@ -26,6 +26,7 @@ Bug reports, ideas and pull requests are welcome, in English or Italian. For any
 | `crates/app/src/login.rs` | Opens the app at login |
 | `crates/app/src/uninstall.rs` | Moves the app to the Trash, with its data if the user wants so |
 | `crates/app/src/share.rs` | The share menu, in a process of its own |
+| `crates/app/src/open_with.rs` | The apps that can open a clip, and the copies of pictures they get |
 | `crates/app/src/system.rs` | Global shortcut, synthetic ⌘V, permissions |
 | `crates/app/src/sounds.rs` | The sounds of a copy, made by `scripts/make-sounds.py` |
 | `crates/app/src/strings/` | The texts, one file per language, and the choice of language |

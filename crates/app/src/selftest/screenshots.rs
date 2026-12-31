@@ -236,6 +236,19 @@ pub(super) fn languages(mtm: MainThreadMarker, data: &Path, dir: Option<&Path>) 
         if let Some((main, preview)) = app().with_panel(|p| p.windows()) {
             look(&[Some(main), preview].into_iter().flatten().collect::<Vec<_>>(), "image");
         }
+        check!(format!("{} names the Open With submenu and its empty state", l.name()), {
+            app().with_panel(|p| {
+                p.select_clip(image);
+                p.chosen_menu().itemArray().iter().any(|item| {
+                    item.title().to_string() == tr().open_with
+                        && item.submenu().is_some_and(|submenu| {
+                            submenu
+                                .itemAtIndex(0)
+                                .is_some_and(|empty| empty.title().to_string() == tr().no_app && !empty.isEnabled())
+                        })
+                })
+            }) == Some(true)
+        });
         // Some texts, which go together.
         app().with_panel(|p| {
             p.select_first();

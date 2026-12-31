@@ -175,14 +175,18 @@ pub(super) fn share_menu(mtm: MainThreadMarker, board: &NSPasteboard) {
 pub(super) fn measure_large(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().store().clear().expect("cleared");
     copy(mtm, board, "Notes", &[&[(uti::TEXT, b"piccola")]]);
-    // SQLite makes two copies to write a large one, and macOS may need another to read it.
-    let before = settled(mtm);
-    let [ours, others @ ..] = [(); 4].map(|()| vec![1u8; 90_000_000]);
-    drop(others);
-    crate::incoming::free(ours);
-    let left = settled(mtm) - before;
-    println!("     of four copies of 90 MB: {left:.1} MB left");
-    check!(format!("four copies leave no more than {MAX_LARGE_COPY_MB} MB behind"), left < MAX_LARGE_COPY_MB);
+    // SQLite makes two copies to write a large one, and macOS may need another to read it. A text
+    // converted from UTF-16 has more room than it takes, and the copies do not.
+    for room in [90_000_000, 120_000_000] {
+        let before = settled(mtm);
+        let mut ours = Vec::with_capacity(room);
+        ours.resize(90_000_000, 1u8);
+        drop([(); 3].map(|()| vec![1u8; ours.len()]));
+        crate::incoming::free(ours);
+        let left = settled(mtm) - before;
+        println!("     of four copies of 90 MB, ours in {} MB: {left:.1} MB left", room / 1_000_000);
+        check!(format!("four copies leave no more than {MAX_LARGE_COPY_MB} MB behind"), left < MAX_LARGE_COPY_MB);
+    }
     let (first, held) = (settled(mtm), in_use());
     for (kind, before) in [("large picture", Some(first)), ("large text", None)] {
         // Again for the second: what macOS keeps of the first can come and go meanwhile. If the

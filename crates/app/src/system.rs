@@ -197,8 +197,9 @@ pub fn trim_memory() {
 pub fn free_large(mut data: Vec<u8>) {
     // SAFETY: the whole block is ours, and nobody reads it again.
     unsafe { not_needed(data.as_mut_ptr().cast(), data.capacity()) };
-    // Ours goes last, or malloc would give it again in place of another.
-    give_back(data.capacity());
+    // Ours goes last, or malloc would give it again in place of another. The others are as long
+    // as what it holds, which can be less than the room it has.
+    give_back(data.len());
 }
 
 /// Only those that others have just freed.

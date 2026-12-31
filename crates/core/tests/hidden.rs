@@ -385,6 +385,66 @@ fn a_kept_key_is_known_whatever_the_number_of_its_item() {
 }
 
 #[test]
+fn a_known_key_does_not_let_in_another_one() {
+    let rep = |item, uti: &str, data: &str| Representation { item, uti: uti.into(), data: data.into() };
+    let address = format!("https://example.com/?token={}", key(2));
+    let html = format!("<b>{}</b>", key(2));
+    let secret = secrets::find(&key(1)).unwrap();
+    for (name, more) in [
+        ("address", rep(0, uti::URL, &address)),
+        ("next address", rep(1, uti::URL, &address)),
+        ("next item", rep(1, uti::HTML, &html)),
+        ("not a text", Representation { data: [b"\xff ", key(2).as_bytes()].concat(), ..rep(1, uti::TEXT, "") }),
+    ] {
+        for keep in [true, false] {
+            let dir = TempDir::new(&format!("another-{name}-{keep}"));
+            let mut s = Store::open(&dir.history()).unwrap();
+            let one = hide(&mut s, &key(1), 1);
+            if keep {
+                s.keep_hidden(&[one]).unwrap();
+            }
+            let reps = vec![rep(0, uti::TEXT, &key(1)), more.clone()];
+            let (c, kind) = Capture { reps, ..Capture::default() }.normalize().unwrap();
+            let two = s.insert_hidden(&c, kind, &secret, 2, CLOCK, &[]).unwrap().id;
+            assert!(!is_there(&dir.0, &key(2)), "written: {name}, {keep}");
+            assert!(two != one && s.is_hidden(two).unwrap(), "{name}, {keep}");
+            assert_eq!((s.is_hidden(one).unwrap(), s.representations(two).unwrap()), (!keep, c.reps.clone()));
+            // Copied again it is the same, hidden or kept.
+            assert_eq!(s.insert_hidden(&c, kind, &secret, 3, CLOCK, &[]).unwrap().id, two);
+            s.keep_hidden(&[two]).unwrap();
+            assert_eq!(s.insert_hidden(&c, kind, &secret, 4, CLOCK, &[]).unwrap().id, two);
+            assert_eq!(s.representations(two).unwrap(), c.reps);
+        }
+    }
+}
+
+#[test]
+fn a_link_with_its_key_in_the_text_too_is_one_clip() {
+    let rep = |uti: &str, data: &str| Representation { item: 0, uti: uti.into(), data: data.into() };
+    let address = format!("https://example.com/?token={}", key(1));
+    let secret = secrets::find(&address).unwrap();
+    let copy = |more: &[Representation]| {
+        let reps = [&[rep(uti::TEXT, &address)], more].concat();
+        Capture { reps, ..Capture::default() }.normalize().unwrap()
+    };
+    // Another app may give the text alone, or an address that has nothing to hide.
+    let copies = [copy(&[rep(uti::URL, &address)]), copy(&[]), copy(&[rep(uti::URL, "https://example.com/")])];
+    for keep in [true, false] {
+        let mut s = Store::in_memory().unwrap();
+        let hide = |s: &mut Store, n: usize| {
+            let (c, kind) = &copies[n];
+            s.insert_hidden(c, *kind, &secret, 2, CLOCK, &[]).unwrap().id
+        };
+        let id = hide(&mut s, 0);
+        if keep {
+            s.keep_hidden(&[id]).unwrap();
+        }
+        assert_eq!([0, 1, 2, 0].map(|n| hide(&mut s, n)), [id; 4]);
+        assert_eq!((ids(&s, ""), s.is_hidden(id).unwrap()), (vec![id], !keep));
+    }
+}
+
+#[test]
 fn a_kept_clip_is_whole_also_with_large_formats() {
     let dir = TempDir::new("large");
     let mut s = Store::open(&dir.history()).unwrap();

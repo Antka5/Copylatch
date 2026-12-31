@@ -93,7 +93,7 @@ impl Store {
         newer: &[i64],
     ) -> Result<Inserted> {
         let usual = c.fingerprint(kind);
-        let in_text = c.text().is_some_and(|t| secrets::find(&t).is_some());
+        let in_text = is_in_text(c);
         let held = Capture { reps: to_hold(c), ..Default::default() };
         let ordinary = format!("SELECT id FROM clips WHERE fingerprint = ?1 AND {}", self.there("clips"));
         let ordinary: Option<i64> = self.db.query_row(&ordinary, [&usual[..]], |r| r.get(0)).optional()?;
@@ -273,6 +273,23 @@ impl Store {
         crate::store::fill(&self.db, id, &c)?;
         self.let_go(&[id])
     }
+}
+
+/// Whether the text says all that there is to hide, and is enough to know the copy again. Not
+/// with a key in an address that is not in the text too, or in an item without plain text:
+/// a clip with the same text may have been kept, and nobody has chosen to keep the other key.
+fn is_in_text(c: &Capture) -> bool {
+    let Some(text) = c.text().filter(|t| secrets::find(t).is_some()) else { return false };
+    let is_plain = |item| c.reps.iter().any(|r| r.item == item && r.uti == uti::TEXT);
+    c.reps.iter().all(|r| match r.uti.as_str() {
+        // One that cannot be read is not in `text`.
+        uti::TEXT => std::str::from_utf8(&r.data).is_ok(),
+        uti::URL => {
+            let address = String::from_utf8_lossy(&r.data);
+            text.contains(address.trim()) || secrets::find(&address).is_none()
+        }
+        _ => is_plain(r.item),
+    })
 }
 
 /// What stays in memory of a copy: with large formats only the plain texts and the addresses,

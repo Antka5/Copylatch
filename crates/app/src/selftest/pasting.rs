@@ -657,6 +657,18 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
             && paste("only one line")
     });
     app().queue().stop();
+    let (stays, goes) = (text("stays"), text("goes"));
+    check!("Next with nothing left to give ends like Stop", {
+        let stalled = app().use_in_turn(&[stays, goes], false, false) && stall("stays");
+        // As when a text that was changed takes the place of another: the queue is not told.
+        app().store().delete(goes).unwrap();
+        stalled
+            && perform(&app().icon_menu(), next)
+            && left() == 0
+            && read() == "stays"
+            && !marked("TransientType")
+            && app().menu_number().is_empty()
+    });
     start();
     assert!(stall("alpha"), "stalled the line queue");
     let saved_menu = app().icon_menu();
@@ -670,6 +682,9 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
     for (at_card, hides) in [(false, true), (true, true), (true, false)] {
         app().apply(Settings { hide_secrets: hides, ..Settings::default() });
         let begun = perform(&menu_for(&[card_clip]), action) && (!at_card || paste("heading"));
+        check!(format!("a promised line is marked as secret: card={at_card}, with hiding={hides}"), {
+            marked("TransientType") && marked("ConcealedType") == (at_card && hides)
+        });
         check!(format!("stopping on a card={at_card}, with hiding={hides}"), {
             begun
                 && perform(&app().icon_menu(), stop)
@@ -681,6 +696,24 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
                 && app().menu_number().is_empty()
         });
     }
+    app().apply(Settings::default());
+    check!("a hidden clip is marked as secret while it is promised, and while a late reader can have it", {
+        let clip = text(key);
+        app().use_in_turn(&[clip, id], false, false)
+            && app().store().is_hidden(clip).unwrap_or(false)
+            && marked("TransientType")
+            && marked("ConcealedType")
+            && paste(key)
+            && marked("ConcealedType")
+            && {
+                let count = board.changeCount();
+                read() == key && wait(mtm, &|| board.changeCount() != count)
+            }
+            && marked("TransientType")
+            && !marked("ConcealedType")
+            && paste(original)
+    });
+    app().queue().stop();
     start();
     app().open_panel(false);
     app().delete(&[id]);

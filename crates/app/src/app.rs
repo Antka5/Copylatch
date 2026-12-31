@@ -2961,17 +2961,20 @@ impl App {
         self.ivars().pressed.set(None);
     }
 
-    /// The same clip, but no longer for the time of a paste.
-    pub fn put_for_good(&self, entry: &QueueEntry, give: Give) {
-        // A card number that was one line of many was not hidden there. Alone it is.
-        let secret = match &entry.line {
+    /// A card number that was one line of many was not hidden there. Alone it is.
+    pub fn is_secret(&self, entry: &QueueEntry) -> bool {
+        match &entry.line {
             Some(line) => {
                 self.taken_now().hides
                     && self.changed(None, line).is_some_and(|(capture, kind)| secret_in(&capture, kind).is_some())
             }
             None => self.any_hidden(&[entry.clip]),
-        };
-        if self.write(&self.queued_contents(entry).unwrap_or_default(), give, secret) {
+        }
+    }
+
+    /// The same clip, but no longer for the time of a paste.
+    pub fn put_for_good(&self, entry: &QueueEntry, give: Give) {
+        if self.write(&self.queued_contents(entry).unwrap_or_default(), give, self.is_secret(entry)) {
             let v = self.ivars();
             // One line is not the clip: who opens the panel does not skip it.
             v.current.set(entry.line.is_none().then(|| (v.seen.get(), entry.clip)));

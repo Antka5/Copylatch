@@ -246,11 +246,12 @@ fn put(board: &NSPasteboard, items: impl Iterator<Item = Retained<NSPasteboardIt
 
 /// The same, but it only says what there is. Who wants it has to ask, and gets it from
 /// the promise that `make` gives for each item. They have to live as long as the contents.
-/// None if macOS did not take them.
+/// None if macOS did not take them. What is `secret` has the marker for it too.
 pub fn promise(
     board: &NSPasteboard,
     reps: &[Representation],
     give: Give,
+    secret: bool,
     make: impl Fn(u32) -> Retained<Promise>,
 ) -> Option<(isize, Vec<Retained<Promise>>)> {
     let mut items: Vec<(u32, Vec<Retained<NSPasteboardType>>)> = Vec::new();
@@ -261,16 +262,19 @@ pub fn promise(
             _ => items.push((r.item, vec![kind])),
         }
     }
+    let mut complete = true;
     let (items, promises): (Vec<_>, Vec<_>) = items
         .into_iter()
         .map(|(n, kinds)| {
             let (item, promise) = (NSPasteboardItem::new(), make(n));
             item.setDataProvider_forTypes(ProtocolObject::from_ref(&*promise), &NSArray::from_retained_slice(&kinds));
-            item.setData_forType(&NSData::new(), &NSString::from_str(TRANSIENT));
+            for marker in [Some(TRANSIENT), secret.then_some(CONCEALED)].into_iter().flatten() {
+                complete &= item.setData_forType(&NSData::new(), &NSString::from_str(marker));
+            }
             (item, promise)
         })
         .unzip();
-    if !crate::app::app().may_write() {
+    if !complete || !crate::app::app().may_write() {
         return None;
     }
     // Another device that asked for it would not be pasting.

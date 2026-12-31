@@ -12,7 +12,8 @@
 - **Search** that ignores case and accents, and marks the words it finds.
 - **Text in images.** The search finds a screenshot by the text in it, and you can copy that text. macOS reads it on your Mac, in a process of its own, closed off from the network and from your history wherever macOS can start its sandbox, and you can turn this off.
 - **Quick filters.** Text, images, links and files, or type `app:safari` and `type:image` in the search.
-- **Search by day.** The calendar at the end of the search has a menu with today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
+- **Email addresses, colors and phone numbers.** Choose a type from the filter button at the end of the search, or type `type:email`, `type:color` or `type:phone`. Try `type:email app:safari`. These find a single address (also with `mailto:`), a color such as `#FF8800`, or a likely phone number with a leading + or groups of digits. A number like `3331234567` could be an order number, so search for it directly. Choosing a type resets the quick filter to All and keeps your words and date.
+- **Search by day.** The same menu offers today, yesterday, the last 7 and the last 30 days. You can also type a date, such as `date:24/12`, and add words to it.
 - **Your own texts.** ⌘N writes a new one, such as a reply you send often. Give it a name if you like: it stays with the pinned clips, ready to paste.
 - **Back to its place.** Found something? ⌘L empties the search and shows that clip in the whole list, between those before and after it. The list goes by last use, so a clip you have pasted again is next to what you used then. Pinned clips are shown among the pinned ones.
 - **Names.** Call a clip "IBAN" or "Office address" with ⌘R, and the list shows that in place of its first words. The search finds both, and what you paste stays the same.

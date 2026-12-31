@@ -74,7 +74,7 @@ impl Sizes {
     pub const LEFT: f64 = 12.0;
     /// From the right side of the panel to the buttons at the end of the search and of the
     /// footer. So what is drawn in them ends where ⌘1 to ⌘9 do, 20 points from the side.
-    pub const CALENDAR: f64 = 40.0;
+    pub const FILTER_BUTTON: f64 = 40.0;
     pub const GEAR: f64 = 41.0;
     /// Above the title of a section, but the first one: with it, the title is closer to its
     /// own clips than to those before. It is not part of the title.
@@ -1123,8 +1123,8 @@ impl FilterButton {
 
 // MARK: Search field
 
-/// How much the calendar takes at the end of the search, and the clear button before it.
-const CALENDAR: f64 = 36.0;
+/// How much the filter button takes at the end of the search, and the clear button before it.
+const FILTER_BUTTON: f64 = 36.0;
 const CLEAR: f64 = 22.0;
 
 define_class!(
@@ -1150,13 +1150,13 @@ define_class!(
             // SAFETY: asked and used at once, while the field is there.
             let field = unsafe { self.controlView() }.and_then(|v| v.downcast::<SearchField>().ok());
             let x = field.map_or(Sizes::LEFT, |f| f.ivars().text.get());
-            let room = (bounds.size.width - x - CLEAR - CALENDAR).max(0.0);
+            let room = (bounds.size.width - x - CLEAR - FILTER_BUTTON).max(0.0);
             rect(bounds.origin.x + x, bounds.mid().y - HEIGHT / 2.0, room, HEIGHT)
         }
 
         #[unsafe(method(cancelButtonRectForBounds:))]
         fn clear(&self, bounds: NSRect) -> NSRect {
-            rect(bounds.max().x - CALENDAR - CLEAR, bounds.origin.y, CLEAR, bounds.size.height)
+            rect(bounds.max().x - FILTER_BUTTON - CLEAR, bounds.origin.y, CLEAR, bounds.size.height)
         }
     }
 );

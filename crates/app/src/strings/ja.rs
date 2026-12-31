@@ -6,7 +6,12 @@ pub const STRINGS: Strings = Strings {
     colon: ":",
 
     search: "検索、または例: app:safari",
-    search_by_day: "日付で検索",
+    filter_and_sort: "フィルタと並べ替え",
+    type_title: "種類",
+    emails: "メールアドレス",
+    colors: "カラー",
+    phones: "電話番号",
+    types: ["種類:メール", "種類:色", "種類:電話"],
     dates: ["日付:今日", "日付:昨日", "日付:週", "日付:月"],
     all: "すべて",
     text: "テキスト",

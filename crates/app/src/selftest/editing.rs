@@ -692,7 +692,7 @@ pub(super) fn leaving(mtm: MainThreadMarker, board: &NSPasteboard) {
 
 // MARK: Dates
 
-/// Finds clips by the day they were copied, from the menu of the calendar in the search
+/// Finds clips by the day they were copied, from the menu of the filter button in the search
 /// and by typing.
 pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
     app().store().clear().expect("cleared");
@@ -706,7 +706,7 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
         ("ieri", noon(1)),
         ("la fattura", noon(5)),
         ("un preventivo", noon(20)),
-        ("vecchio", noon(60)),
+        ("vecchio@example.org", noon(60)),
     ];
     for (text, at) in clips {
         let reps = vec![Representation { item: 0, uti: uti::TEXT.into(), data: text.into() }];
@@ -718,10 +718,18 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
     app().open_panel(false);
     let page = app().with_panel(|p| p.windows().0.contentView()).flatten().expect("contents");
     let search = find::<NSSearchField>(&page).pop().expect("the search field");
-    let menu = app().with_panel(|p| p.date_menu()).expect("the panel is open");
+    let menu = app().with_panel(|p| p.filter_menu()).expect("the panel is open");
     let t = tr();
     let days = [t.copied, t.today, t.yesterday, t.last_week, t.last_month, t.another_day];
-    check!("the calendar has a menu with the days", items(&menu).iter().map(|i| i.0.as_str()).eq(days));
+    check!(
+        "the filter menu has days and types",
+        items(&menu).iter().map(|i| i.0.as_str()).eq(days.into_iter().chain([
+            t.type_title,
+            t.emails,
+            t.colors,
+            t.phones
+        ]))
+    );
     let typed = || search.stringValue().to_string();
     let count = || app().with_panel(|p| p.count());
     let choose = |index: isize| {
@@ -752,7 +760,7 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
     });
     press(mtm, 53, "\u{1b}", NSEventModifierFlags::empty());
     check!("escape clears all of it", (typed(), count()) == (String::new(), Some(5)));
-    // From the calendar while a name is being written: the keyboard goes back to the search.
+    // From the filter button while a name is being written: the keyboard goes back to the search.
     app().with_panel(|p| p.select_first());
     press(mtm, 15, "r", NSEventModifierFlags::Command);
     let naming = name_field().is_some();
@@ -765,6 +773,19 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
     check!("a date can be typed too", count() == Some(1));
     app().with_panel(|p| p.type_text(&format!("date:{}", &views::file_stamp(noon(5))[..10])));
     check!("with the year as well", count() == Some(1));
+    app().with_panel(|p| {
+        p.set_filter(2);
+        p.type_text("type:image type:phone example");
+    });
+    check!("a type replaces both typed filters and clears Images", {
+        choose(7) == (format!("{} example ", t.types[0]), Some(1)) && caret() == (typed(), String::new())
+    });
+    for i in [1, 2] {
+        check!("another type keeps the day and the words", {
+            choose(1);
+            choose(7 + i as isize) == (format!("{} {} example ", t.types[i], t.dates[0]), Some(0))
+        });
+    }
     app().close_panel();
     spin(mtm, 0.05);
 
@@ -990,7 +1011,7 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
     ["uno", "due"].iter().for_each(|s| copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]));
     let page = || app().with_panel(|p| p.windows().0.contentView()).flatten().expect("contents");
     let field = || find::<NSSearchField>(&page()).remove(0);
-    let calendar = || app().with_panel(|p| p.calendar()).flatten();
+    let filter_button = || app().with_panel(|p| p.filter_button()).flatten();
     let at = |v: &NSView| v.convertRect_toView(v.bounds(), None);
     let part = |r: NSRect| field().convertRect_toView(r, None);
     // Where the caret is before the first letter, and where the titles begin.
@@ -1021,11 +1042,11 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
     app().apply(usual.clone());
     app().open_panel(false);
     spin(mtm, 0.1);
-    let days = calendar();
-    check!("the search has a calendar", days.is_some());
+    let days = filter_button();
+    check!("the search has a filter button", days.is_some());
     if let Some(days) = &days {
         let gear = app().with_panel(|p| p.gear()).flatten().expect("the gear");
-        let named = days.accessibilityLabel().is_some_and(|l| l.to_string() == tr().search_by_day);
+        let named = days.accessibilityLabel().is_some_and(|l| l.to_string() == tr().filter_and_sort);
         // SAFETY: the constant is AppKit's own.
         let menu = days.accessibilityRole().is_some_and(|r| *r == *unsafe { NSAccessibilityMenuButtonRole });
         check!("which says what it is for, and that it opens a menu", named && menu);
@@ -1037,7 +1058,16 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
         } else {
             // SAFETY: a click with no sender is allowed.
             let open = || unsafe { days.performClick(None) };
-            let wanted = [tr().today, tr().yesterday, tr().last_week, tr().last_month, tr().another_day];
+            let wanted = [
+                tr().today,
+                tr().yesterday,
+                tr().last_week,
+                tr().last_month,
+                tr().another_day,
+                tr().emails,
+                tr().colors,
+                tr().phones,
+            ];
             check!("a click opens its menu", menu_opened_by(&open) == wanted);
         }
     }
@@ -1058,7 +1088,7 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
     let near = |a: f64, b: f64| (a - b).abs() <= 1.0;
     let apart = || {
         let (drawn, clear, left) = (drawn_in(&field()), clear(), at(&field()).origin.x);
-        let days = calendar().map(|b| at(&b));
+        let days = filter_button().map(|b| at(&b));
         let [glass, text, button] = drawn[..] else { return false };
         // The first letter begins a little after the point where it could.
         near(left + glass.0, 20.0)
@@ -1066,7 +1096,7 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
             && near(left + (button.0 + button.1) / 2.0, clear.mid().x)
             && days.is_some_and(|d| clear.max().x <= d.origin.x)
     };
-    check!("glass, text, clear button and calendar are in their places", apart());
+    check!("glass, text, clear button and filter button are in their places", apart());
     let usual_frame = frame();
     let wide = NSRect::new(usual_frame.origin, NSSize::new(usual_frame.size.width + 150.0, usual_frame.size.height));
     app().with_panel(|p| p.windows().0.setFrame_display(wide, true));

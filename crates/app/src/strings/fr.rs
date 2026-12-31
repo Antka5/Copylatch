@@ -8,7 +8,12 @@ pub const STRINGS: Strings = Strings {
     colon: "\u{a0}:",
 
     search: "Rechercher, ex. app:safari",
-    search_by_day: "Rechercher par jour",
+    filter_and_sort: "Filtrer et trier",
+    type_title: "Type",
+    emails: "Adresses e-mail",
+    colors: "Couleurs",
+    phones: "Numéros de téléphone",
+    types: ["type:e-mail", "type:couleur", "type:téléphone"],
     dates: ["date:aujourd’hui", "date:hier", "date:semaine", "date:mois"],
     all: "Tout",
     text: "Texte",

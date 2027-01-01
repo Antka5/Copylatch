@@ -1,85 +1,93 @@
 <div align="center">
   <img src="assets/icon.png" width="112" alt="">
   <h1>Copylatch</h1>
-  <p><b>Your clipboard history, on the disk and not in memory.</b><br>A thousand copies stay light, and a screenshot is found by the words in it.</p>
-  <p><a href="https://github.com/Antka5/Copylatch/releases/latest"><b>Download</b></a> · Free · macOS 14 or later · <a href="README.it.md">Italiano</a></p>
+  <p><b>Find and paste things you copied on your Mac, even days ago.</b><br>Free and open source · macOS 14 or later · <a href="README.it.md">Italiano</a></p>
+  <p><a href="https://github.com/Antka5/Copylatch/releases/latest"><b>Download for Mac</b></a> · <a href="#install">First time opening it?</a></p>
 </div>
 
 <p align="center">
-  <a href="https://copylatch.antoniocogo.com/#film"><img src="docs/images/trailer-en.webp" width="800" alt="The trailer: a screenshot is found by typing “platform” and pasted into a chat, three clips fill in a form one by one, API keys stay hidden, a deleted clip comes back, and 999 clips take 28 MB of memory"></a>
-  <br><a href="https://copylatch.antoniocogo.com/#film">Watch it with sound</a>
+  <a href="https://copylatch.antoniocogo.com/#film"><img src="docs/images/trailer-en.webp" width="800" alt="Copylatch finds a train ticket by a word in the screenshot and fills in a form one field at a time."></a>
+  <br><a href="https://copylatch.antoniocogo.com/#film">Watch with sound</a>
 </p>
 
-Press ⇧⌘C, find what you copied, paste it.
+You copy a link, then copy a phone number. Now you need the link again.
 
-- **Light.** With 999 clips, 100 of them images, version 0.6.0 took 28 MB after normal use, and [Maccy](https://github.com/p0deje/Maccy) 2.8.0 took 76. A long history hardly changes that: with the panel closed again, 1,000 texts and 100,000 differ by about 1 MB. [How they were measured, and when Maccy is the better choice](docs/comparison.md).
-- **Finds screenshots by the words in them.** macOS reads them, on your Mac.
-- **Pastes one by one.** Choose several clips and press ⌥↩: each ⌘V gives the next, so you can fill in a form without going back to the list.
-- **Asks for no permission**, unless you want it to press ⌘V for you.
-- **Private.** No account, no statistics. Passwords are left out when the app or the browser lets Copylatch recognize them, [which is not always](#privacy). The history is not encrypted.
-- **Native.** Rust and AppKit, no web view. Ten languages, and VoiceOver. [Help with a language](https://github.com/Antka5/Copylatch/issues/new?template=language.yml).
+Press **⇧⌘C** (Shift + Command + C) to open your clipboard history. Click the link, then press **⌘V** to paste it. You can also start typing to search.
 
-> [!NOTE]
-> **macOS blocks Copylatch the first time you open it**, because it is not notarized by Apple. That takes a paid membership, which this free project does not have. [How to open it](#install).
+Copylatch keeps your history on your Mac and [loads only what it needs](docs/comparison.md#why-they-differ). No account, no analytics.
 
-[All the features](docs/features.md) · [Shortcuts](#shortcuts) · [Roadmap](docs/roadmap.md) · [How it is built](docs/design.md)
+## Try it
+
+- **Find a screenshot.** Type a word from a train ticket you copied, like “platform”. You can even search for the web address in a QR code.
+- **Fill in a form.** Copy a name, street and city as three lines of text. Highlight the text with the arrow keys in Copylatch and press **⌥↩** (Option + Return). Press **⌘V** in each field to paste the next line.
+- **Reuse a reply.** Press **⌘N** to write it, give it a name and save it with **⌘S**. It stays at the top of the list.
+- **Move to a new Mac.** Export your history in **Settings → History** and import it on the other Mac. Move the files themselves separately. You can also import from Maccy.
+
+[All features](docs/features.md) · [Keyboard shortcuts](docs/features.md#shortcuts) · [Release notes](CHANGELOG.md)
+
+<details>
+<summary>What’s new and what’s next</summary>
+
+- **0.10** added the option to collect several items and paste them in order. You can also paste as plain text by default.
+- **0.11** lets you join text with commas or tabs, filter by email address, phone number or color, and copy a color as hex, RGB or HSL.
+
+**Still in development** (unavailable in 0.11.0)
+
+- [Open an image, file or link with the app you choose](https://github.com/Antka5/Copylatch/pull/218).
+- [Save a search](https://github.com/Antka5/Copylatch/pull/216) and sort your history by name or how often you copy something.
+- [Save selected text without changing the clipboard](https://github.com/Antka5/Copylatch/pull/220) or insert the current date and time in a saved reply.
+
+[See the roadmap](docs/roadmap.md)
+
+</details>
 
 ## Install
 
-Copylatch needs macOS 14 or later, on Apple Silicon or Intel.
+1. Download the `.dmg` from the [latest release](https://github.com/Antka5/Copylatch/releases/latest). Open it and drag Copylatch to Applications. It runs on Apple silicon and Intel Macs.
+2. Open Copylatch. Apple hasn’t notarized it, so macOS will warn you that it can’t verify the app. Dismiss the warning.
+3. **Only if you trust the download**, go to **System Settings → Privacy & Security → Open Anyway** and confirm. [Apple explains the warning](https://support.apple.com/en-us/102445).
 
-1. Download the `.dmg` from the [latest release](https://github.com/Antka5/Copylatch/releases/latest), open it and drag Copylatch onto Applications.
-2. Open Copylatch from Applications. macOS says that it cannot verify it: close the message, without moving the app to the Trash.
-3. Go to **System Settings → Privacy & Security**, scroll down to Security and press **Open Anyway** next to Copylatch. It takes the password of an administrator, and you do it only once.
+<details>
+<summary>Verify the download, enable automatic pasting or uninstall</summary>
 
-The warning is there to protect you, so go on only if you trust where the app comes from. You can read the code, or [build it yourself](#build). From version 0.6.0 you can also check that GitHub made your download from this code, with the [GitHub CLI](https://cli.github.com): `gh attestation verify Copylatch-0.6.0.dmg --repo Antka5/Copylatch`.
+To check that GitHub built your download from this repository, run this in the download folder with the [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify). Use the name of the file you downloaded.
 
-The first time, the panel opens under the icon in the menu bar. Copy something, press ⇧⌘C, choose it and paste it with ⌘V.
+```bash
+gh attestation verify Copylatch-0.11.0.dmg --repo Antka5/Copylatch
+```
 
-**Coming from Maccy?** Import its history, with dates, pinned clips, names and images: the button is in the empty panel and in **Settings → History**. macOS may ask whether Copylatch can read the data of Maccy, which keeps its own history.
+**Automatic pasting** is optional. Turn on **Paste into the active app** in Settings and click **Allow…**. macOS grants broad control over other apps. Copylatch uses it to press ⌘V. You can always paste manually without this permission.
 
-Up to version 0.3.0 it was called ClipStack. To move from one of those, quit ClipStack, delete it from Applications and install Copylatch: your history and settings stay.
+**Upgrading from ClipStack?** Quit the old app and remove it from Applications. Copylatch keeps your history and settings.
 
-### Pasting without ⌘V
+**To uninstall**, go to **Settings → About → Uninstall Copylatch…** and choose whether to delete your data. Dragging the app to the Trash leaves your data on disk.
 
-Copylatch can press ⌘V for you: turn on **Paste into the active app** in the settings and press **Allow…**. macOS has no small permission for this, so it warns that the app could control your whole Mac. Copylatch only uses it to press ⌘V.
-
-The button opens the right page of System Settings: **System & App Protection Override** since macOS 27.3, **Accessibility** on older versions. If Copylatch is not in the list, press **+** and choose it. macOS may then let you choose which apps it can control: pick the ones you paste into.
-
-### Uninstall
-
-Open the settings, go to **About** and press **Uninstall Copylatch…**. It moves to the Trash, no longer opens at login and gives up its permission to paste. You choose whether to delete the history and the settings too: what you keep is there if you install it again.
-
-If you drag Copylatch to the Trash yourself, both stay in `~/Library/Application Support/Copylatch`.
-
-## Shortcuts
-
-| Keys | Action |
-| --- | --- |
-| ⇧⌘C | Open or close Copylatch. You can change it in the settings |
-| ↑ ↓ | Move |
-| ↩ | Copy, or paste if you turned that on |
-| ⇧↩ | The same, as plain text |
-| ⌘1 … ⌘9 | Choose one of the first nine clips |
-| ⌘N | Write a new text |
-| ⌘P | Pin or unpin |
-| ⌘⌫ | Delete. ⌘Z brings it back until the panel closes |
-
-[All the shortcuts](docs/features.md#shortcuts)
+</details>
 
 ## Privacy
 
-- Copylatch never sends your clips anywhere, unless you share one yourself, and the text in images is read on your Mac too. The only connection Copylatch makes is to GitHub, once a day, to look for a new version. It sends nothing about you or your clips, and you can turn it off in the settings.
-- Content that an app marks as confidential, as password managers do, is never read or saved. Some password managers are also ignored by name, and you can add any app to that list.
-- Copylatch skips copies that Firefox marks as private. In Safari and Chrome it skips copies from private windows when macOS reports them. A page’s Copy button in Safari can still put text in the history.
-- The browser extensions of password managers cannot mark what they copy. In Chrome and similar browsers, Copylatch leaves out what the browser says was copied in the window of the 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, KeePassXC or Enpass extension. **A password copied from an extension in Safari or Firefox, or from what an extension shows inside a page, is saved like any other text**: copy it from the app of your password manager, or pause Copylatch for the next copy.
-- Access keys, tokens and card numbers appear as dots. They stay only in memory, never in the history, and go away after 10 minutes, unless you keep or pin them. Copylatch knows the most common kinds, not every one: a simple password looks like any other word. You can turn this off in the settings.
-- The history is in `~/Library/Application Support/Copylatch`, in a folder only your user can open. It is **not encrypted**: anyone with access to your account can read it.
-- Deleted clips are overwritten in the history file, not just marked as deleted, as soon as the panel closes.
+**Your history and exported files are unencrypted.** Anyone with access to them can read them. Copylatch can miss passwords, especially those copied from browser extensions. Pause it for the next copy before copying something sensitive.
+
+You can exclude apps from history. You can also delete unpinned items copied or used in the last 5, 15 or 60 minutes, or clear everything except pinned items when you quit.
+
+<details>
+<summary>What stays out of history? What connects to the internet?</summary>
+
+- Copylatch skips content marked confidential by an app. In Chrome and similar browsers, it skips copies the browser identifies as coming from the extension window of 1Password, Bitwarden, LastPass, Dashlane, Proton Pass, NordPass, KeePassXC or Enpass. Passwords copied from Safari or Firefox extensions, or from an extension inside a web page, can be saved as ordinary text.
+- Copylatch skips copies that Firefox marks as private, and copies from private Safari and Chrome windows when macOS identifies them. A page’s own Copy button in Safari can still save text to history.
+- By default, recognized keys, tokens and card numbers appear as dots and stay in memory for ten minutes after last use. Keeping or pinning them saves them to disk.
+- History lives in `~/Library/Application Support/Copylatch`. Text recognition runs on your Mac. Copylatch checks GitHub daily for updates unless you turn this off. The check sends no clipboard content.
+
+[More about privacy controls](docs/features.md#privacy) · [Report a security issue privately](SECURITY.md)
+
+</details>
 
 ## Build
 
-You need [Rust](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`).
+<details>
+<summary>Build the native Mac app from source</summary>
+
+Install [Rust](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/Antka5/Copylatch.git
@@ -88,12 +96,6 @@ cd Copylatch
 open dist/Copylatch.app
 ```
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for how the code is organized and tested, and [SECURITY.md](SECURITY.md) to report a security problem in private.
+</details>
 
-## How it is made
-
-The tests drive the real app. They copy, open the panel, press its keys and look at what gets pasted, on a pasteboard and with a history of their own. Others open every window in all ten languages to find texts that do not fit, and measure the memory with a thousand clips. They run on every pull request, and [you can run them too](CONTRIBUTING.md#checks).
-
-## License
-
-[MIT](LICENSE). The licenses of the code of others inside the app are in `Copylatch.app/Contents/Resources/Licenses.txt`.
+[Contribute](CONTRIBUTING.md) · [Help translate](https://github.com/Antka5/Copylatch/issues/new?template=language.yml) · [How it works](docs/design.md) · [MIT license](LICENSE)

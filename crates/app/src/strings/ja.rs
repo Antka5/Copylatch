@@ -332,7 +332,7 @@ pub const STRINGS: Strings = Strings {
     remove: "削除",
     confidential_note: "パスワードマネージャが機密と指定した内容は、どのアプリからでも保存されません。",
     hide_secrets: "キーとカード番号を隠す",
-    hide_secrets_note: "点で表示され、10分後に消えます。残すか固定しない限り、履歴には保存されません。",
+    hide_secrets_note: "点で表示され、10分後に消えます。残すか固定しない限り、履歴には保存されません。書式付きテキストのリンクに含まれる場合は、書式なしのテキストだけが保存されます。",
 
     version: "バージョン",
     code: "GitHubで見る",

@@ -165,9 +165,14 @@ impl Capture {
     /// the address of a link: everything that was copied counts, and with what else it was in
     /// an item. Items count from 0, as in a history file, also when nothing was kept of one.
     pub(crate) fn whole_fingerprint(&self) -> [u8; 32] {
+        self.fingerprint_of(|_| true)
+    }
+
+    /// The same as if it had only these formats.
+    pub(crate) fn fingerprint_of(&self, stays: impl Fn(&Representation) -> bool) -> [u8; 32] {
         let mut h = Sha256::new();
         let (mut item, mut last) = (0, None);
-        for r in &self.reps {
+        for r in self.reps.iter().filter(|r| stays(r)) {
             item += u32::from(last.replace(r.item).is_some_and(|l| l != r.item));
             h.update(format!("{item}\0{}\0{}\0", r.uti, r.data.len()));
             h.update(&r.data);
@@ -271,8 +276,7 @@ impl Capture {
 
     /// Readable text for the rare apps that only provide HTML.
     pub fn markup_text(&self) -> Option<String> {
-        let html = std::str::from_utf8(&self.first(uti::HTML)?.data).ok()?;
-        Some(html_words(html))
+        Some(html_words(&html_text(&self.first(uti::HTML)?.data)?))
     }
 
     fn guess_source(&self) -> Option<String> {
@@ -305,12 +309,42 @@ pub fn is_web(s: &str) -> bool {
         && text::host(s).is_some()
 }
 
+/// HTML as it was written. A few apps give it in UTF-16. It says so with its mark or else with a
+/// tag: that is in ASCII, so there is an empty byte beside its first two letters. The words
+/// before it may be in any alphabet.
+pub fn html_text(data: &[u8]) -> Option<Cow<'_, str>> {
+    let pairs = data.as_chunks().0;
+    let has_tag = |read: fn([u8; 2]) -> u16| {
+        let is = |two: [u8; 2], says: fn(u8) -> bool| u8::try_from(read(two)).is_ok_and(says);
+        let name = |b: u8| b.is_ascii_alphabetic() || b"/!?".contains(&b);
+        pairs.windows(2).any(|two| is(two[0], |b| b == b'<') && is(two[1], name))
+    };
+    let read = match pairs.first() {
+        Some([0xff, 0xfe]) => u16::from_le_bytes,
+        Some([0xfe, 0xff]) => u16::from_be_bytes,
+        // Looking for an empty byte alone is quick, and nearly no other HTML has one.
+        _ if !data.contains(&0) => return std::str::from_utf8(data).ok().map(Cow::Borrowed),
+        _ if has_tag(u16::from_le_bytes) => u16::from_le_bytes,
+        _ if has_tag(u16::from_be_bytes) => u16::from_be_bytes,
+        _ => return std::str::from_utf8(data).ok().map(Cow::Borrowed),
+    };
+    Some(Cow::Owned(utf16(data, read)))
+}
+
+pub(crate) fn utf16(data: &[u8], read: fn([u8; 2]) -> u16) -> String {
+    let units: Vec<u16> = data.as_chunks().0.iter().map(|two| read(*two)).skip_while(|u| *u == 0xfeff).collect();
+    String::from_utf16_lossy(&units)
+}
+
 /// Text that can be read from HTML without rendering the document.
 pub fn html_words(mut html: &str) -> String {
     let (mut out, mut gap) = (String::new(), None);
     while let Some(c) = html.chars().next() {
-        if let Some(comment) = html.strip_prefix("<!--") {
-            html = comment.split_once("-->").map_or("", |(_, rest)| rest);
+        if html.starts_with("<!--") {
+            // `<!-->` is a whole comment. Browsers take `--!>` too, after the two that begin it.
+            let comment = &html[2..];
+            let ends = |i: usize| comment[..i].ends_with("--") || i >= 5 && comment[..i].ends_with("--!");
+            html = comment.match_indices('>').find(|(i, _)| ends(*i)).map_or("", |(i, _)| &comment[i + 1..]);
             continue;
         }
         if let Some((name, closing, rest)) = html_tag(html) {
@@ -348,43 +382,72 @@ pub fn html_words(mut html: &str) -> String {
     out
 }
 
+/// A tag as a browser reads it: its name, whether it closes, and what comes after it. A quote
+/// counts only where a value begins, and one that never ends is taken for a letter.
 fn html_tag(html: &str) -> Option<(&str, bool, &str)> {
     let tag = html.strip_prefix('<')?;
     let name = tag.strip_prefix('/').unwrap_or(tag);
     if !name.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '!' | '?')) {
         return None;
     }
-    let name = name.split(|c: char| c.is_ascii_whitespace() || "/>".contains(c)).next()?;
-    let mut quote = None;
-    let end = tag.bytes().position(|c| {
-        match (quote, c) {
-            (None, b'>') => return true,
-            (Some(q), c) if q == c => quote = None,
-            (None, b'\'' | b'"') => quote = Some(c),
-            _ => {}
-        }
-        false
-    });
-    Some((name, tag.starts_with('/'), end.map_or("", |i| &tag[i + 1..])))
+    let space = |c: char| c.is_ascii_whitespace();
+    let (name, mut rest) = name.split_at(name.find(|c| space(c) || "/>".contains(c)).unwrap_or(name.len()));
+    if name.starts_with(['!', '?']) {
+        rest = &rest[rest.find('>').unwrap_or(rest.len())..];
+    }
+    loop {
+        rest = rest.trim_start_matches(|c| space(c) || c == '/');
+        let Some(first) = rest.chars().next().filter(|c| *c != '>') else { break };
+        // A sign of equality here is the first letter of a name.
+        let after = &rest[first.len_utf8()..];
+        rest = after[after.find(|c| space(c) || "/>=".contains(c)).unwrap_or(after.len())..].trim_ascii_start();
+        let Some(value) = rest.strip_prefix('=').map(str::trim_ascii_start) else { continue };
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
+        rest = quote
+            .and_then(|q| value[1..].split_once(q))
+            .map_or_else(|| &value[value.find(|c| space(c) || c == '>').unwrap_or(value.len())..], |(_, rest)| rest);
+    }
+    Some((name, tag.starts_with('/'), rest.strip_prefix('>').unwrap_or(rest)))
 }
 
-fn html_entity(rest: &str) -> Option<(char, &str)> {
-    let body = rest.strip_prefix('#').unwrap_or(rest);
-    let end = rest.len() - body.len() + body.bytes().take_while(u8::is_ascii_alphanumeric).count();
-    let tail = rest[end..].strip_prefix(';')?;
-    let entity = &rest[..end];
-    let named = ["nbsp", "lt", "gt", "quot", "amp"].iter().position(|name| *name == entity);
-    let c = if let Some(i) = named {
-        [' ', '<', '>', '"', '&'][i]
-    } else {
-        let digits = entity.strip_prefix('#')?;
-        let (digits, radix) = digits.strip_prefix(['x', 'X']).map_or((digits, 10), |hex| (hex, 16));
-        char::from_u32(u32::from_str_radix(digits, radix).ok()?)?
+/// What `rest`, after its `&`, begins with. Those for the signs of an address are here too, as
+/// some programs write all of them like that. Only a number may have no `;` at the end.
+pub(crate) fn html_entity(rest: &str) -> Option<(char, &str)> {
+    const NAMED: [(&str, char); 21] = [
+        ("nbsp", ' '),
+        ("lt", '<'),
+        ("gt", '>'),
+        ("quot", '"'),
+        ("amp", '&'),
+        ("apos", '\''),
+        ("lowbar", '_'),
+        ("UnderBar", '_'),
+        ("period", '.'),
+        ("colon", ':'),
+        ("sol", '/'),
+        ("quest", '?'),
+        ("equals", '='),
+        ("num", '#'),
+        ("percnt", '%'),
+        ("commat", '@'),
+        ("plus", '+'),
+        ("comma", ','),
+        ("semi", ';'),
+        ("Tab", '\t'),
+        ("NewLine", '\n'),
+    ];
+    let Some(digits) = rest.strip_prefix('#') else {
+        let (name, tail) = rest.split_at(rest.bytes().take_while(u8::is_ascii_alphanumeric).count());
+        let (_, c) = NAMED.iter().find(|(n, _)| *n == name)?;
+        return Some((*c, tail.strip_prefix(';')?));
     };
-    Some((c, tail))
+    let (digits, radix) = digits.strip_prefix(['x', 'X']).map_or((digits, 10), |hex| (hex, 16));
+    let (digits, tail) = digits.split_at(digits.find(|c: char| !c.is_digit(radix)).unwrap_or(digits.len()));
+    let c = char::from_u32(u32::from_str_radix(digits, radix).ok()?)?;
+    Some((if c == '\0' { '\u{fffd}' } else { c }, tail.strip_prefix(';').unwrap_or(tail)))
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -593,6 +656,10 @@ mod tests {
             ("keep<!-- discard > all", "keep"),
             ("keep<script src='>'>a </scripture><b>discard</b>", "keep"),
             ("a &amp &broken; 2 < 3", "a &amp &broken; 2 < 3"),
+            ("<p class=don't>one</p><a title=it's href=\"x>y\">two</a>", "one\ntwo"),
+            ("<a title=\"never closed>one</a>", "one"),
+            ("<!--!> a --!>one<!-- --a> --!><i>two</i><!----!>&#0;", "onetwo\u{fffd}"),
+            ("<!-->one<!-- a --><a/href='>'/>&#50a", "one2a"),
         ] {
             assert_eq!(cap(&[(uti::HTML, html)]).markup_text().as_deref(), Some(expected), "{html}");
         }

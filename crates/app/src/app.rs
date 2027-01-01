@@ -24,6 +24,7 @@ use crate::update::Updates;
 use crate::views::MenuIcon;
 use crate::{views, voice};
 use copylatch_core::classify::is_image;
+use copylatch_core::links::MOST_FORMATTED;
 use copylatch_core::secrets::{self, Secret};
 use copylatch_core::settings::Shortcut;
 use copylatch_core::several::Separator;
@@ -88,8 +89,6 @@ const ERASE_FOR: Duration = Duration::from_millis(50);
 const ERASE_PAUSE: f64 = 0.02;
 /// How long quitting waits for a history that is being cleared. The next launch goes on.
 const ERASE_LAST: Duration = Duration::from_secs(5);
-/// Bytes of formatted text without a plain one in which keys are looked for.
-const MOST_FORMATTED: usize = 1_000_000;
 /// The same for clips that were deleted, which would come back. Far more than they take:
 /// quitting must end also when something that nobody thought of goes wrong.
 const DELETE_LAST: Duration = Duration::from_secs(30);
@@ -1180,8 +1179,11 @@ impl App {
                 let wanted =
                     reading.wanted && !(same && private) && self.may_store(reading.origin.id.as_deref(), reading.taken);
                 if wanted && !new_page {
+                    // Also if the user has turned it on while it was being read.
+                    let hides = reading.taken.hides || v.settings.borrow().hide_secrets;
+                    let secret = if hides { copy.leave_out_formats() } else { None };
                     let Copy { capture, kind, thumb, .. } = &mut *copy;
-                    if let Some(id) = self.keep(capture, *kind, thumb.as_ref(), reading.taken, count, false)
+                    if let Some(id) = self.keep(capture, (*kind, secret), thumb.as_ref(), reading.taken, count, false)
                         && v.collecting.borrow().is_some()
                         && !self.any_hidden(&[id])
                     {
@@ -1301,11 +1303,11 @@ impl App {
         latest.retain(|(n, _)| v.readings.borrow().iter().any(|r| r.count < *n));
     }
 
-    /// `pasted` is for a text that we are also pasting.
+    /// `pasted` is for a text that we are also pasting. The secret is one that is already known.
     fn keep(
         &self,
         capture: &mut Capture,
-        kind: Kind,
+        (kind, secret): (Kind, Option<Secret>),
         thumb: Option<&Thumbnail>,
         taken: Taken,
         count: isize,
@@ -1316,7 +1318,7 @@ impl App {
         let Taken { at, steady, hides, .. } = taken;
         // Also if the user has turned it on, or off, while it was being read.
         let hides = hides || self.ivars().settings.borrow().hide_secrets;
-        let secret = if hides { secret_in(capture, kind) } else { None };
+        let secret = if hides { secret.or_else(|| secret_in(capture, kind)) } else { None };
         if hides {
             leave_out_pages(capture, kind);
         }
@@ -2195,7 +2197,7 @@ impl App {
         let pasted = self.pastes();
         self.say_used(pasted, 1);
         if !self.paused() {
-            self.keep(&mut capture, kind, None, taken, v.seen.get(), pasted);
+            self.keep(&mut capture, (kind, None), None, taken, v.seen.get(), pasted);
         }
         self.paste(1);
         true

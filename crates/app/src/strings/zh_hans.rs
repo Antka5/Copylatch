@@ -332,7 +332,7 @@ pub const STRINGS: Strings = Strings {
     remove: "移除",
     confidential_note: "无论来自哪个 App，密码管理器标记为机密的内容都不会被存储。",
     hide_secrets: "隐藏密钥和卡号",
-    hide_secrets_note: "它们显示为圆点，10 分钟后消失，并且不会存储到历史记录中，除非你保留或置顶。",
+    hide_secrets_note: "它们显示为圆点，10 分钟后消失，并且不会存储到历史记录中，除非你保留或置顶。如果带格式文本的链接中含有这些信息，则只存储纯文本。",
 
     version: "版本",
     code: "在 GitHub 上查看",

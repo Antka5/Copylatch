@@ -5,11 +5,11 @@
 //! our memory for as long as it is on the pasteboard. So the contents are asked to the
 //! Pasteboard Manager, which is older and lies under it: what it gives is only ours.
 
-use crate::pasteboard::{self, MAX_BYTES, Origin, marked};
+use crate::pasteboard::{self, MAX_BYTES, Origin, is_format, marked};
 use crate::{images, system};
 use copylatch_core::classify::{is_image, keeps_passwords};
 use copylatch_core::store::Thumbnail;
-use copylatch_core::{Capture, Kind, Representation, uti};
+use copylatch_core::{Capture, Kind, Representation, Secret, Sort, links, uti};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::{NSPasteboard, NSPasteboardNameGeneral};
 use objc2_foundation::{NSArray, NSData, NSString};
@@ -79,6 +79,56 @@ pub struct Request {
     pub only_text: bool,
 }
 
+/// What happens to the formats of a copy when a link in them has a key in its address. It is
+/// worked out on the thread that reads, and done later, if keys are to be hidden by then.
+pub enum Formatting<T> {
+    /// There is no such key.
+    Same,
+    /// They go, and the rest is the clip.
+    Strip,
+    /// Some words are only in them: this is the clip with those in their place.
+    Words(T),
+    /// Without them nothing would be left, so the clip is to be hidden.
+    Wordless,
+}
+
+pub fn formatting(c: &Capture, kind: Kind) -> Formatting<(Capture, Kind)> {
+    if !c.reps.iter().any(links::has_key) {
+        return Formatting::Same;
+    }
+    let says = |r: &Representation| std::str::from_utf8(&r.data).is_ok_and(|t| !t.trim().is_empty());
+    let is_bare =
+        |item: &[Representation]| item.iter().any(is_format) && !item.iter().any(|r| r.uti == uti::TEXT && says(r));
+    let items = || c.reps.chunk_by(|a, b| a.item == b.item);
+    // The words around a picture or a file are not what was copied.
+    if matches!(kind, Kind::Image | Kind::File) || !items().any(is_bare) {
+        return Formatting::Strip;
+    }
+    let mut clean = Capture {
+        app_id: c.app_id.clone(),
+        app_name: c.app_name.clone(),
+        source_url: c.source_url.clone(),
+        ..Default::default()
+    };
+    for item in items() {
+        let words = if is_bare(item) { pasteboard::unformatted(item) } else { None };
+        let words = words.filter(|w| !w.trim().is_empty());
+        let stays = |r: &&Representation| !is_format(r) && (words.is_none() || r.uti != uti::TEXT);
+        let rest: Vec<_> = item.iter().filter(stays).cloned().collect();
+        let text = |w: String| Representation { item: item[0].item, uti: uti::TEXT.into(), data: w.into_bytes() };
+        clean.reps.extend(words.map(text));
+        clean.reps.extend(rest);
+    }
+    // The words may be only an address, and then it is a link.
+    clean.normalize().map_or(Formatting::Wordless, Formatting::Words)
+}
+
+pub fn strip(c: &mut Capture) {
+    let (gone, stay) = std::mem::take(&mut c.reps).into_iter().partition(is_format);
+    c.reps = stay;
+    Vec::into_iter(gone).for_each(|r| free(r.data));
+}
+
 /// A copy ready to be stored.
 pub struct Copy {
     pub capture: Capture,
@@ -86,11 +136,31 @@ pub struct Copy {
     pub thumb: Option<Thumbnail>,
     /// The items that came with the address of their page. A browser may write it last.
     pub paged: Vec<usize>,
+    pub formatting: Formatting<(Capture, Kind)>,
 }
 
 impl Copy {
+    /// Leaves out the formats with a key in a link. If they are all there is they stay, and
+    /// this is why the clip is hidden.
+    pub fn leave_out_formats(&mut self) -> Option<Secret> {
+        match std::mem::replace(&mut self.formatting, Formatting::Same) {
+            Formatting::Same => {}
+            Formatting::Strip => strip(&mut self.capture),
+            Formatting::Words((clean, kind)) => {
+                let old = std::mem::replace(&mut self.capture, clean);
+                old.reps.into_iter().for_each(|r| free(r.data));
+                self.kind = kind;
+            }
+            Formatting::Wordless => return Some(Secret { sort: Sort::Key, tail: None, lines: None }),
+        }
+        None
+    }
+
     /// Frees it, and gives the memory back to macOS.
     pub fn free(self) {
+        if let Formatting::Words((unused, _)) = self.formatting {
+            unused.reps.into_iter().for_each(|r| free(r.data));
+        }
         self.capture.reps.into_iter().for_each(|r| free(r.data));
     }
 }
@@ -152,7 +222,12 @@ pub fn read(r: &Request) -> Answer {
         Err(why) => return why,
     };
     let Some((capture, kind)) = capture.normalize() else { return Answer::Nothing };
-    let copy = if kind == Kind::Image { prepare(capture, paged) } else { Copy { capture, kind, thumb: None, paged } };
+    let mut copy = if kind == Kind::Image {
+        prepare(capture, paged)
+    } else {
+        Copy { capture, kind, thumb: None, paged, formatting: Formatting::Same }
+    };
+    copy.formatting = autoreleasepool(|_| formatting(&copy.capture, copy.kind));
     Answer::Copy(Box::new(copy))
 }
 
@@ -305,7 +380,7 @@ pub fn prepare(mut capture: Capture, paged: Vec<usize>) -> Copy {
         }
     }
     let thumb = thumbnail(&capture);
-    Copy { capture, kind: Kind::Image, thumb, paged }
+    Copy { capture, kind: Kind::Image, thumb, paged, formatting: Formatting::Same }
 }
 
 pub fn thumbnail(capture: &Capture) -> Option<Thumbnail> {

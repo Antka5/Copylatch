@@ -342,7 +342,7 @@ pub const STRINGS: Strings = Strings {
     remove: "Usuń",
     confidential_note: "Treści oznaczone przez menedżery haseł jako poufne nigdy nie są zachowywane, niezależnie od aplikacji.",
     hide_secrets: "Ukrywaj klucze i numery kart",
-    hide_secrets_note: "Są widoczne jako kropki, znikają po 10 minutach i nigdy nie trafiają do historii, chyba że je zachowasz lub przypniesz.",
+    hide_secrets_note: "Są widoczne jako kropki, znikają po 10 minutach i nigdy nie trafiają do historii, chyba że je zachowasz lub przypniesz. Jeśli zawiera je link w sformatowanym tekście, zapisywany jest tylko tekst bez formatowania.",
 
     version: "Wersja",
     code: "Zobacz na GitHubie",

@@ -5,7 +5,8 @@
 //! between. Only two steps are in memory at once, the one being stored and the next.
 
 use crate::app::{self, App, app, leave_out_pages, secret_in};
-use crate::incoming;
+use crate::incoming::{self, Formatting};
+use crate::pasteboard::is_format;
 use crate::strings::tr;
 use crate::{images, system, voice};
 use copylatch_core::history_file::{Flaw, HistoryFile};
@@ -57,6 +58,7 @@ struct Item {
     clip: Ready,
     /// It has a key or a card number in it.
     secret: bool,
+    formatting: Formatting<Box<Ready>>,
 }
 
 enum Step {
@@ -261,7 +263,13 @@ impl Import {
 /// since the thread began: an app never to save from, or keys to be hidden.
 fn wanted(items: Vec<Item>, s: &Settings, file: bool) -> (Vec<Ready>, Left) {
     let (mut clips, mut left) = (Vec::with_capacity(items.len()), Left::default());
-    for Item { mut clip, secret } in items {
+    for Item { mut clip, secret, formatting } in items {
+        match formatting {
+            Formatting::Strip if s.hide_secrets => clip.leave_out(|c, _| incoming::strip(c)),
+            Formatting::Words(clean) if s.hide_secrets => free(std::mem::replace(&mut clip, *clean)),
+            Formatting::Words(clean) => free(*clean),
+            Formatting::Same | Formatting::Strip | Formatting::Wordless => {}
+        }
         let found = clip.found();
         let out = if file && !found.fits(s, system::now()) || !s.lets_in(found.capture.app_id.as_deref(), false) {
             &mut left.unwanted
@@ -343,10 +351,14 @@ fn read(file: &Path, ours: &Path, settings: &Settings, to: &Line, portable: bool
         Next::Clip(found) => {
             let item = autoreleasepool(|_| prepare(*found, &mut names, portable));
             let f = item.clip.found();
+            let (extra, more) = match &item.formatting {
+                Formatting::Words(clean) => (clean.found().bytes(), clean.found().capture.reps.len()),
+                _ => (0, 0),
+            };
             if portable {
-                let n = f.capture.reps.len();
+                let n = f.capture.reps.len() + more;
                 // Include the vectors, format strings and allocator overhead for small blocks.
-                let size = encoded.max(f.bytes() + n * (size_of::<copylatch_core::Representation>() + 64));
+                let size = encoded.max(f.bytes() + n * (size_of::<copylatch_core::Representation>() + 64)) + extra;
                 if !step.is_empty() && (formats + n > FORMATS || bytes + size > BYTES) {
                     if !to.give(Step::Clips(std::mem::take(&mut step))) {
                         return false;
@@ -357,7 +369,7 @@ fn read(file: &Path, ours: &Path, settings: &Settings, to: &Line, portable: bool
                 formats += n;
                 bytes += size;
             } else {
-                bytes += f.bytes();
+                bytes += f.bytes() + extra;
             }
             step.push(item);
             true
@@ -416,10 +428,37 @@ fn prepare(mut found: Found, names: &mut HashMap<String, Option<String>>, portab
         let copy = incoming::prepare(found.capture, Vec::new());
         (found.capture, found.thumb) = (copy.capture, copy.thumb);
     }
-    Item {
-        secret: secret_in(&found.capture, found.kind).is_some(),
-        clip: if portable { Ready::from_file(found) } else { found.into() },
-    }
+    let mut secret = secret_in(&found.capture, found.kind).is_some();
+    let formatting = incoming::formatting(&found.capture, found.kind);
+    let mut clip = if portable { Ready::from_file(found) } else { found.into() };
+    let formatting = match formatting {
+        Formatting::Same => Formatting::Same,
+        Formatting::Strip => {
+            clip.may_lose(is_format);
+            Formatting::Strip
+        }
+        // Left out, or as it is if it was pinned, like the others.
+        Formatting::Wordless => {
+            secret = true;
+            Formatting::Wordless
+        }
+        Formatting::Words((capture, kind)) => {
+            secret |= secret_in(&capture, kind).is_some();
+            let f = clip.found();
+            let clean = Found {
+                capture,
+                kind,
+                thumb: None,
+                first_at: f.first_at,
+                last_at: f.last_at,
+                copies: f.copies,
+                pinned: f.pinned,
+                name: f.name.clone(),
+            };
+            Formatting::Words(Box::new(clip.with_words(clean)))
+        }
+    };
+    Item { secret, clip, formatting }
 }
 
 /// As macOS shows it. Nothing for an app that is no longer there.

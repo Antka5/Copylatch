@@ -53,6 +53,7 @@
 
 ## Privacy
 
+- **Keys in links.** With key hiding on, if a link in formatted text contains a key, Copylatch saves only the plain text. It checks HTML and RTF up to 1 MB each.
 - **Private windows.** Copylatch skips copies that Firefox marks as private. In Safari and Chrome it skips copies from private windows when macOS reports them. A page’s Copy button in Safari can still put text in the history.
 - **Leave an app out.** Right-click a clip and choose **Never Save from** and the name of its app. The settings have the list. You can also delete its unpinned clips. The app of the last copy counts. ⌘Z undoes both actions while the panel is open. If you add the app in Settings, hidden clips go immediately and Copylatch asks whether to delete the other unpinned clips.
 - **Delete the Last** in the menu bar lets you remove unpinned clips copied or used in the last 5, 15 or 60 minutes. Check the count before confirming. You can’t undo this. Clips still arriving when the question appears stay out of the count and may appear later. The clipboard itself isn’t cleared.

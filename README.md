@@ -6,7 +6,7 @@
 </div>
 
 <p align="center">
-  <a href="https://copylatch.antoniocogo.com/#film"><img src="docs/images/trailer-en.webp" width="800" alt="Copylatch finds a train ticket by a word in the screenshot and fills in a form one field at a time."></a>
+  <a href="https://copylatch.antoniocogo.com/#film"><img src="docs/images/trailer-en.webp" width="800" alt="Copylatch finds a train ticket in a screenshot, pastes an address line by line and copies a link from a QR code."></a>
   <br><a href="https://copylatch.antoniocogo.com/#film">Watch with sound</a>
 </p>
 

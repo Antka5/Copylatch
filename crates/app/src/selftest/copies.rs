@@ -1321,7 +1321,7 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
         ("an address in another, twice", html.replace("/ghp_", "%252Fghp_").into_bytes(), "open"),
         (
             "a long false address with no space after it",
-            html.replace("href=\"", &format!("title=\" href={}\"href=\"", "x".repeat(16_500))).into_bytes(),
+            format!("<a title=\" href={}\"href=https://example.com/{token}>open</a>", "x".repeat(16_500)).into_bytes(),
             "open",
         ),
         ("UTF-16 that begins in Chinese", chinese[6..].to_vec(), "\u{5b57}open"),

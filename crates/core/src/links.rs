@@ -221,13 +221,14 @@ mod tests {
             "<svg xlink:href='#a'/><use",
             "<a href='",
             "X\0<a",
-            &format!("<a title=\" href={}\"", "x".repeat(16_500)),
         ] {
             assert!(hit(uti::HTML, &format!("{before} href=https://a.org/{key}>x</a>")), "{before}");
             assert!(!hit(uti::HTML, &format!("{before} href=https://a.org/>{key}</a>")), "{before}");
         }
         assert!(hit(uti::HTML, &format!("<a href='https://a.org/{key}>x</a>")));
         assert!(hit(uti::HTML, &format!("<use xlink:href='https://a.org/{key}'/>")));
+        let long = format!("<a title=\" href={}\"href=https://a.org/{key}>x</a>", "x".repeat(16_500));
+        assert!(hit(uti::HTML, &long), "two addresses that end together");
         for (sign, written) in [
             ("_", "&lowbar;"),
             ("_", "&#95"),

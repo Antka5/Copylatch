@@ -1067,6 +1067,11 @@ pub(super) fn asked(of: &AnyObject, what: &str) -> Option<Retained<AnyObject>> {
     unsafe { msg_send![of, accessibilityAttributeValue: &*NSString::from_str(what)] }
 }
 
+/// AppKit can assign its own action to a submenu when tracking starts.
+pub(super) fn menu_titles(menu: &NSMenu) -> Vec<String> {
+    menu.itemArray().iter().filter(|i| i.hasSubmenu() || i.action().is_some()).map(|i| i.title().to_string()).collect()
+}
+
 /// The menu that `open` shows, closed as soon as it is there.
 pub(super) fn menu_opened_by(open: &dyn Fn()) -> Vec<String> {
     let seen = Rc::new(RefCell::new(Vec::new()));
@@ -1074,8 +1079,7 @@ pub(super) fn menu_opened_by(open: &dyn Fn()) -> Vec<String> {
     let block = RcBlock::new(move |n: NonNull<NSNotification>| {
         // SAFETY: AppKit passes a notification about the menu that opens.
         let Some(menu) = unsafe { n.as_ref() }.object().and_then(|o| o.downcast::<NSMenu>().ok()) else { return };
-        let actions = menu.itemArray().iter().filter(|i| i.action().is_some()).map(|i| i.title().to_string()).collect();
-        kept.replace(actions);
+        kept.replace(menu_titles(&menu));
         // SAFETY: the menu has this method, and closes once it follows the mouse.
         unsafe {
             let modes = NSArray::from_slice(&[NSEventTrackingRunLoopMode]);

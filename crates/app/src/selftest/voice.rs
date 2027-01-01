@@ -1,8 +1,8 @@
 //! What VoiceOver finds and says.
 
 use super::helpers::{
-    asked, clips, copy, find, menu_opened_by, name_field, painting, pause, press, preview, release, spin, titles,
-    unpin_all, wait, write,
+    asked, clips, copy, find, menu_opened_by, menu_titles, name_field, painting, pause, press, preview, release, spin,
+    titles, unpin_all, wait, write,
 };
 use super::{FAILED, HIDDEN};
 use crate::app::app;
@@ -317,6 +317,17 @@ pub(super) fn exploring(mtm: MainThreadMarker, board: &NSPasteboard) {
         // SAFETY: the block is alive as long as its action.
         unsafe { &*action.handler() }.call(()).as_bool()
     };
+    // The link is last. Its menu includes a submenu, not a single VoiceOver action.
+    let mut wanted = offered(ids[1]);
+    let share = wanted.iter().position(|name| name == tr().share).expect("Share");
+    wanted.insert(share + 1, tr().open_with.into());
+    let menu = app()
+        .with_panel(|p| {
+            p.step(-1);
+            p.chosen_menu()
+        })
+        .expect("the panel is open");
+    check!("the link menu offers Open With after Share", menu_titles(&menu) == wanted);
     if HIDDEN.with(Cell::get) {
         println!("skip: the menu would show up on this screen");
     } else {
@@ -328,9 +339,6 @@ pub(super) fn exploring(mtm: MainThreadMarker, board: &NSPasteboard) {
             // SAFETY: a method of every responder where it exists, and the event is not used.
             unsafe { msg_send![&field, contextMenuKeyDown: &*NSEvent::new()] }
         };
-        // The link is the last one.
-        app().with_panel(|p| p.step(-1));
-        let wanted = offered(ids[1]);
         check!("control-return opens the menu of the clip", menu_opened_by(&enter) == wanted);
         if available!(macos = 15.0) {
             check!("and so do the keys chosen for macOS", menu_opened_by(&asks) == wanted);

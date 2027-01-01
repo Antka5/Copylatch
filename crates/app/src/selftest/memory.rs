@@ -980,7 +980,7 @@ fn measure_names(mtm: MainThreadMarker) {
 
 /// Hidden clips are only in memory, and must not stay there.
 fn measure_hidden(mtm: MainThreadMarker) {
-    let (mut made, mut hidden, mut written) = (0, true, true);
+    let (mut made, mut hidden, mut written, mut released) = (0, true, true, true);
     let mut twenty = || {
         for _ in 0..20 {
             made += 1;
@@ -1021,8 +1021,17 @@ fn measure_hidden(mtm: MainThreadMarker) {
                 };
                 press_in(mtm, e.window(), 36, "\r", NSEventModifierFlags::Command);
             });
-            spin(mtm, 0.6);
-            written &= app().editors().is_empty() && titles("").iter().any(|t| t.ends_with("tU8v") && t.len() < 40);
+            // The editor is released on a timer after it closes. Check the actual
+            // clip independently, since every test key ends in the same four letters.
+            released &= wait(mtm, &|| app().editors().is_empty() && !app().is_pasting());
+            written &= app().on_pasteboard().is_some_and(|id| {
+                let store = app().store();
+                let Some(clip) = store.clip(id).expect("clip") else { return false };
+                clip.hidden.is_some()
+                    && clip.title.ends_with("tU8v")
+                    && clip.title.len() < key.len()
+                    && store.text(id, key.len() as u32 + 1).expect("text").as_deref() == Some(key.as_str())
+            });
             LATER.fetch_add(11 * 60_000, Relaxed);
             autoreleasepool(|_| app().let_expired_go());
         }
@@ -1032,6 +1041,7 @@ fn measure_hidden(mtm: MainThreadMarker) {
     five();
     let growth = five() - held;
     println!("     in use: {held:.1} MB, and {growth:.2} MB more after 10 keys written by hand");
+    check!("each key editor is released after use", released);
     check!("the keys written by hand are hidden", written);
     check!(format!("no growth over {MAX_GROWTH_MB} MB in 10 keys written by hand"), growth < MAX_GROWTH_MB);
 }

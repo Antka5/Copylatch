@@ -40,6 +40,7 @@
 
 ## Conservare
 
+- **Aggiungi senza copiare.** Seleziona un testo in un’altra app e scegli **Servizi → Aggiungi a Copylatch**. Salva il testo senza formattazione e lascia intatti gli appunti. Se il testo è già nella cronologia, conserva la formattazione e i dettagli esistenti. Funziona anche durante una pausa. Copylatch rifiuta la richiesta se l’app in primo piano è esclusa, anche tramite **Non salvare più da**. Rifiuta anche le selezioni che macOS segnala come private.
 - **Vieni da Maccy?** Porta con te la sua cronologia, dal pannello vuoto o da **Impostazioni → Cronologia**: date, elementi fissati, i loro nomi e immagini. Quello che Copylatch non salverebbe resta fuori, e Maccy conserva tutto.
 - **Una copia di sicurezza o un nuovo Mac.** In **Impostazioni → Cronologia** puoi esportare un file `.copylatch` e importarlo di nuovo. Conserva i testi con la formattazione, le immagini, le date, i nomi e l’ordine degli elementi fissati. Dei file copiati conserva la posizione e gli eventuali testi o immagini copiati insieme. Trasferisci i file a parte. Puoi portare con te anche le impostazioni, da **Generali**.
   - **Chiunque abbia il file può leggerlo.** Restano fuori gli elementi eliminati, le chiavi e i numeri di carta nascosti. Una chiave che hai scelto di conservare può esserci.

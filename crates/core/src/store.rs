@@ -382,6 +382,64 @@ impl Store {
         self.insert_late(c, kind, thumb, now, &[])
     }
 
+    /// Stores a text that was selected and not copied: it comes without its formats and
+    /// nobody says from where. So a clip that has it already moves up and is counted, and
+    /// nothing else of it changes. When hiding is on, pass the clock of `insert_hidden`
+    /// even if the detector found nothing. An existing hidden clip must stay hidden.
+    pub fn insert_selection(
+        &mut self,
+        c: &Capture,
+        kind: Kind,
+        now: i64,
+        hiding: Option<(i64, Option<&Secret>)>,
+    ) -> Result<Inserted> {
+        let r = self.try_insert_selection(c, kind, now, hiding);
+        self.noting(r)
+    }
+
+    fn try_insert_selection(
+        &mut self,
+        c: &Capture,
+        kind: Kind,
+        now: i64,
+        hiding: Option<(i64, Option<&Secret>)>,
+    ) -> Result<Inserted> {
+        if self.is_full() {
+            return Err(disk_error(std::io::ErrorKind::StorageFull.into()));
+        }
+        let usual = c.fingerprint(kind);
+        let clearing = self.clearing.get();
+        let held = "SELECT clip FROM held WHERE fingerprint = ?1";
+        let held: Option<i64> = self.db.query_row(held, [&usual[..]], |r| r.get(0)).optional()?;
+        match (held, hiding) {
+            (Some(id), Some((clock, _))) => self.hold_longer(&[id], clock)?,
+            // Nothing is to be hidden any more, and hidden it would go by itself.
+            (Some(id), None) => self.keep_hidden(&[id])?,
+            (None, _) => {}
+        }
+        let tx = self.db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        for print in [usual, c.written_fingerprint()] {
+            forget_cleared(&tx, &print, clearing)?;
+        }
+        let (ordinary, print) = same_text(&tx, c, kind, 0)?;
+        let old = ordinary.or(held);
+        let id = if let Some(id) = old {
+            tx.execute("UPDATE clips SET last_at = ?2, copies = copies + 1 WHERE id = ?1", params![id, now])?;
+            id
+        } else if let Some((clock, Some(secret))) = hiding {
+            let id = hidden::add_held(&tx, c, kind, secret, now, clock, &usual)?;
+            self.holds.set(true);
+            id
+        } else {
+            let bytes = c.reps.iter().map(|r| r.data.len()).sum::<usize>();
+            let id = add(&tx, c, kind, &Words::of(c, kind), None, &print, bytes, now)?;
+            fill(&tx, id, c)?;
+            id
+        };
+        tx.commit()?;
+        Ok(Inserted { id, new: old.is_none() })
+    }
+
     /// The same for a copy that took a while to read. `newer` are the clips that were
     /// copied or used after it: if it is one of those it is only counted, because what they
     /// say is more recent.

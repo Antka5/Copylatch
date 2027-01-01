@@ -24,7 +24,7 @@
 use crate::app::{App, app};
 use crate::maccy;
 use crate::reader::Launch;
-use arrivals::arriving;
+use arrivals::{arriving, services};
 use block2::RcBlock;
 use clips::{choosing, deleting, selecting, undoing};
 use copies::{behaviour, hiding, odd_copies, pausing, skipping, slow_apps};
@@ -610,6 +610,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("reopening", &|| reopening(mtm)),
             ("gliding", &|| gliding(mtm, &board)),
             ("arriving", &|| arriving(mtm, &board, &dir)),
+            ("services", &|| services(mtm, &board, &dir)),
             ("moving", &|| moving(mtm, &dir)),
             ("colors", &|| colors(mtm, &board)),
             ("marking", &|| marking(mtm, &board)),

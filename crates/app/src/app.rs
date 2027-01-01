@@ -61,13 +61,17 @@ use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 /// The file with clips and settings, in the folder of the app.
 const HISTORY: &str = "history.sqlite";
 const CHECK_EVERY: f64 = 0.5;
 const SWEEP_OPENED_EVERY_MS: i64 = 60 * 1000;
+/// The most that the app one selected a text in waits for us, and we for its text.
+const TEXT_WAIT: Duration = Duration::from_millis(250);
 /// Seconds the icon shows a copy. Less than between two looks at the pasteboard, so that
 /// two copies are two signs.
 const SHOW_COPIED: f64 = 0.45;
@@ -234,6 +238,8 @@ pub struct Ivars {
     shares: Shares,
     readings: RefCell<Vec<Reading>>,
     answers: (Sender<Reply>, Receiver<Reply>),
+    /// A thread is still waiting for the text of a service.
+    reading_text: Arc<AtomicBool>,
     /// A copy that has to wait for the answer about the one before: its change count,
     /// where it came from and when.
     next: RefCell<Option<(isize, Origin, Taken)>>,
@@ -393,6 +399,11 @@ define_class!(
                 None => Origin::frontmost(),
             };
             *self.ivars().front.borrow_mut() = origin;
+        }
+
+        #[unsafe(method(addToHistory:userData:error:))]
+        fn add_to_history(&self, board: &NSPasteboard, _: Option<&NSString>, _: *mut *mut NSString) {
+            self.add_selected(board, Origin::frontmost().id.as_deref());
         }
 
         #[unsafe(method(statusClicked:))]
@@ -857,6 +868,7 @@ impl App {
             shares: Shares::new(),
             readings: RefCell::default(),
             answers: channel(),
+            reading_text: Arc::default(),
             next: RefCell::default(),
             queue: Queue::default(),
             undo: RefCell::default(),
@@ -909,6 +921,8 @@ impl App {
     pub fn go_live(&self) {
         let mtm = self.mtm();
         views::install_main_menu(mtm);
+        // SAFETY: this provider lives for the process and implements the selector in Info.plist.
+        unsafe { NSApplication::sharedApplication(mtm).setServicesProvider(Some(self)) };
 
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         // The name of the app up to 0.3.0: macOS remembers the place of the icon by it.
@@ -1085,6 +1099,7 @@ impl App {
             pictures: reading.pictures,
             files: reading.files,
             progress: reading.progress.clone(),
+            only_text: false,
         };
         v.readings.borrow_mut().push(reading);
         let send = v.answers.0.clone();
@@ -1191,6 +1206,89 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Adds what is selected in another app, given by the Services menu. This is no copy:
+    /// what is on the pasteboard stays there, and clips being collected do not notice.
+    pub fn add_selected(&self, board: &NSPasteboard, front: Option<&str>) -> bool {
+        if front.is_some_and(|id| self.ignores(id)) || !self.store_selection(board) {
+            self.beep();
+            return false;
+        }
+        true
+    }
+
+    fn store_selection(&self, board: &NSPasteboard) -> bool {
+        let Some(copy) = self.text_on(board) else { return false };
+        let v = self.ivars();
+        let now = system::now();
+        let hiding = v.settings.borrow().hide_secrets.then(system::steady);
+        let secret = hiding.and_then(|_| secret_in(&copy.capture, copy.kind));
+        let stored = v.store.borrow_mut().insert_selection(
+            &copy.capture,
+            copy.kind,
+            now,
+            hiding.map(|clock| (clock, secret.as_ref())),
+        );
+        copy.free();
+        let stored = check("cannot store a selection", stored);
+        self.set_trouble(Trouble::Copy, stored.is_none());
+        let Some(stored) = stored else { return false };
+        // Any copy still being read started before this choice. Leave the clipboard itself alone.
+        self.is_latest(stored.id, v.board.changeCount() + 1);
+        self.not_deleted(stored.id);
+        self.signal(stored.id, true);
+        self.with_panel(|p| p.change(Change::Arrived(stored.id)));
+        true
+    }
+
+    /// Asks for text off the main thread. A provider that stalls keeps one worker busy.
+    fn text_on(&self, board: &NSPasteboard) -> Option<Box<Copy>> {
+        let until = Instant::now() + TEXT_WAIT;
+        let reading = &self.ivars().reading_text;
+        if reading.swap(true, Relaxed) {
+            return None;
+        }
+        let count = board.changeCount();
+        let request = Request {
+            board: board.name().to_string(),
+            count,
+            origin: Origin::default(),
+            pictures: false,
+            files: false,
+            progress: Progress::default(),
+            only_text: true,
+        };
+        let (send, receive) = sync_channel(0);
+        let busy = reading.clone();
+        let worker = std::thread::Builder::new().spawn(move || {
+            let answer = incoming::read(&request);
+            busy.store(false, Relaxed);
+            if let Err(error) = send.send(answer)
+                && let Answer::Copy(copy) = error.0
+            {
+                copy.free();
+            }
+        });
+        if worker.is_err() {
+            reading.store(false, Relaxed);
+            return None;
+        }
+        let Answer::Copy(copy) = receive.recv_timeout(until.saturating_duration_since(Instant::now())).ok()? else {
+            return None;
+        };
+        #[cfg(feature = "self-test")]
+        crate::selftest::storing();
+        // A privacy signal or page may have come after the worker's last look. Read
+        // metadata from every item, then check whether the board still has the same contents.
+        let types = pasteboard::types(board);
+        let private = pasteboard::marked(&types) || pasteboard::asks_to_stay_out(board, &types);
+        let paged = incoming::paged_now(board, count);
+        if private || paged.is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item))) {
+            copy.free();
+            return None;
+        }
+        Some(copy)
     }
 
     /// The clip was copied or used at this change count. A copy made before it may still

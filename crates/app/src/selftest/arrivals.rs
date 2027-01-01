@@ -23,6 +23,250 @@ use std::path::Path;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 
+pub(super) fn services(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
+    use super::helpers::{OtherApp, PASSWORD_PAGE, origin, write_items};
+    use super::{HELD, STORING};
+    use crate::incoming::TestWriter;
+    use crate::trouble::Trouble;
+    use objc2::runtime::NSObjectProtocol;
+    use std::time::Duration;
+
+    check!("the app provides Add to Copylatch", app().respondsToSelector(sel!(addToHistory:userData:error:)));
+    delete_all();
+    let settings = app().settings();
+    let excluded = "com.example.excluded";
+    app().apply(Settings { ignored_apps: Vec::new(), hide_secrets: true, ..settings.clone() });
+    app().never_save_from(excluded, "Excluded", false);
+
+    let selection = b"example selection";
+    let rich = |text| {
+        [
+            (uti::TEXT, text),
+            (uti::RTF, &br"{\rtf1 \b formatted selection}"[..]),
+            (uti::CHROMIUM_SOURCE, &b"https://example.com/"[..]),
+        ]
+    };
+    copy(mtm, board, "Safari", &[&rich(selection)]);
+    let clipboard = (board.changeCount(), app().on_pasteboard());
+    let service = NSPasteboard::pasteboardWithUniqueName();
+    let select = |text: &[u8]| write_items(&service, &[&[(uti::TEXT, text)]]);
+    let add = || app().add_selected(&service, None);
+    let clip = |id| app().store().clip(id).expect("clip").expect("present");
+    let reps = |id| app().store().representations(id).expect("representations");
+    let newest = || {
+        let id = app().store().rows(&Query::default(), None).expect("rows")[0].id;
+        clip(id)
+    };
+    let kept = |before: Clip, original| {
+        let mut after = clip(before.id);
+        let moved = after.copies == before.copies + 1 && after.last_at > before.last_at;
+        after.copies = before.copies;
+        after.last_at = before.last_at;
+        moved && before == after && reps(before.id) == original
+    };
+    let id = clipboard.1.expect("stored formatted copy");
+    app().store().set_pinned(id, true).expect("pin");
+    app().store().set_name(id, "Pinned selection").expect("name");
+    let (before, original) = (clip(id), reps(id));
+    std::thread::sleep(Duration::from_millis(2));
+    select(selection);
+    check!("adding a pinned formatted selection only updates its date and count", {
+        // SAFETY: App implements the selector and the error slot is optional.
+        unsafe {
+            let _: () = msg_send![app(), addToHistory: &*service, userData: None::<&NSString>, error: std::ptr::null_mut::<*mut NSString>()];
+        }
+        original.iter().any(|r| r.uti == uti::RTF)
+            && before.app_name.is_some()
+            && before.source_url.is_some()
+            && kept(before, original)
+    });
+    check!(
+        "adding a selection leaves the clipboard unchanged",
+        (board.changeCount(), app().on_pasteboard()) == clipboard
+    );
+    app().store().set_pinned(id, false).expect("unpin");
+
+    let key = ["ghp_", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6", "zzzz"].concat();
+    let kept_key = key.replace("zzzz", "wwww");
+    copy(mtm, board, "Safari", &[&rich(kept_key.as_bytes())]);
+    let saved = newest();
+    app().store().keep_hidden(&[saved.id]).expect("keep key");
+    let (before, original) = (clip(saved.id), reps(saved.id));
+    select(kept_key.as_bytes());
+    std::thread::sleep(Duration::from_millis(2));
+    check!("adding a kept key only updates its date and count", add() && kept(before, original));
+
+    app().store().start_clearing().expect("start clearing");
+    select(selection);
+    check!("a re-added selection does not revive the clip being cleared", {
+        add() && app().store().clip(id).expect("old row").is_none() && {
+            let fresh = newest();
+            let plain = reps(fresh.id);
+            fresh.id != id
+                && fresh.name.is_none()
+                && fresh.app_id.is_none()
+                && fresh.app_name.is_none()
+                && fresh.source_url.is_none()
+                && fresh.copies == 1
+                && matches!(&plain[..], [rep] if rep.uti == uti::TEXT && rep.data == selection)
+        }
+    });
+    while app().store().clear_some().expect("clear") {}
+
+    app().collect();
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"in the collection")]]);
+    select(b"outside the collection");
+    check!("adding a selection neither joins nor stops collection", {
+        app().menu_number() == "+1" && add() && app().menu_number() == "+1"
+    });
+    app().stop_collecting();
+
+    app().pause_until(i64::MAX);
+    select(b"added during pause");
+    check!("the service works during a pause", add() && newest().title == "added during pause" && app().paused());
+    let beeps = app().beeps();
+    select(b"selection in excluded app");
+    check!("the service refuses an excluded frontmost app once", {
+        !app().add_selected(&service, Some(excluded))
+            && app().beeps() == beeps + 1
+            && titles("selection in excluded app").is_empty()
+    });
+    app().pause_until(0);
+
+    let slow_format = OtherApp::copies(&service, "service format", 10.0, "plain from the provider");
+    check!("the service does not ask for RTF", add() && newest().title == "plain from the provider");
+    drop(slow_format);
+    write_items(&service, &[&[(uti::RTF, br"{\rtf1 formatted only}")]]);
+    check!("the service refuses a selection without plain text", !add());
+    let marker = "org.nspasteboard.ConcealedType";
+    write_items(&service, &[&[(uti::TEXT, b"test password"), (marker, b"")]]);
+    check!("a private marker keeps the selection out", !add());
+    let writer = TestWriter::new(&service, &[b"test password"]);
+    STORING.set(Some(Box::new(move || writer.add(1, marker, b""))));
+    check!("a marker added after reading keeps the selection out", !add() && STORING.take().is_none());
+    let writer = TestWriter::new(&service, &[b"test password", b"second item"]);
+    let count = service.changeCount();
+    STORING.set(Some(Box::new(move || writer.add(2, uti::CHROMIUM_SOURCE, PASSWORD_PAGE))));
+    check!("a password page added late to the second item keeps everything out", {
+        !add() && STORING.take().is_none() && service.changeCount() == count && titles("test password").is_empty()
+    });
+
+    if super::copies::expires(&service) {
+        use super::NO_HISTORY_METHOD;
+        use crate::pasteboard::{asks_to_stay_out, marked, types};
+
+        let text = NSString::from_str("private window selection");
+        assert!(service.setString_forType(&text, &NSString::from_str(uti::TEXT)));
+        let kinds = types(&service);
+        assert!(asks_to_stay_out(&service, &kinds) && !marked(&kinds));
+        check!("a private-window selection stays out", !add() && titles("private window selection").is_empty());
+
+        // macOS only sets the expiry on an empty board. Let the worker miss the signal,
+        // then let the main thread see the actual expiry on the same board.
+        let count = service.changeCount();
+        NO_HISTORY_METHOD.store(true, Relaxed);
+        STORING.set(Some(Box::new(|| NO_HISTORY_METHOD.store(false, Relaxed))));
+        let added = add();
+        let checked = STORING.take().is_none();
+        NO_HISTORY_METHOD.store(false, Relaxed);
+        check!("the last look also refuses a private-window selection", {
+            !added && checked && service.changeCount() == count && titles("private window selection").is_empty()
+        });
+    }
+
+    select(key.as_bytes());
+    check!("the service hides keys without writing their contents to disk", {
+        add()
+            && newest().hidden.is_some()
+            && ["history.sqlite", "history.sqlite-wal"].iter().all(|file| {
+                !std::fs::read(dir.join(file))
+                    .expect("history file")
+                    .windows(key.len())
+                    .any(|bytes| bytes == key.as_bytes())
+            })
+    });
+    let hidden = newest().id;
+    let invalid = vec![0xff; copylatch_core::secrets::MOST + 1];
+    let _writer = TestWriter::new(&service, &[key.as_bytes(), &invalid]);
+    let accepted = add();
+    check!("invalid text cannot turn a hidden key into a saved selection", !accepted && clip(hidden).hidden.is_some());
+
+    let label = b"selection with a damaged second item";
+    let damaged = [&b"\xff "[..], key.as_bytes()].concat();
+    let _writer = TestWriter::new(&service, &[label, &damaged]);
+    let accepted = add();
+    select(label);
+    let ordinary = add();
+    check!("a label alone cannot save a malformed selection", {
+        !accepted && ordinary && reps(newest().id).len() == 1 && newest().hidden.is_none()
+    });
+
+    let _writer = TestWriter::new(&service, &[b"partial selection", b"unavailable"]);
+    *super::UNSEEN.lock().unwrap() = Some(("data", 2));
+    let accepted = add();
+    *super::UNSEEN.lock().unwrap() = None;
+    check!(
+        "one missing promised text refuses the whole selection",
+        !accepted && titles("partial selection").is_empty()
+    );
+
+    meddle(dir, "CREATE TRIGGER refuse BEFORE INSERT ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
+    select(b"selection refused by the disk");
+    check!("a storage failure is reported for ordinary text", !add() && app().troubles().has(Trouble::Copy));
+    let refused = key.replace("zzzz", "yyyy");
+    select(refused.as_bytes());
+    check!("a storage failure is also reported for a hidden key", !add() && app().troubles().has(Trouble::Copy));
+    meddle(dir, "DROP TRIGGER refuse");
+
+    let slow = OtherApp::copies(&service, "text", 0.9, "selection that came too late");
+    let since = Instant::now();
+    check!("a slow provider does not hold the main thread", !add() && since.elapsed() < Duration::from_millis(400));
+    let since = Instant::now();
+    check!(
+        "the next request is refused while the provider still waits",
+        !add() && since.elapsed() < Duration::from_millis(100)
+    );
+    spin(mtm, 1.0);
+    drop(slow);
+    check!("the late answer was discarded", titles("selection that came too late").is_empty());
+
+    app().collect();
+    let late = b"selection with a late copy";
+    write_items(board, &[&[(uti::TEXT, late)]]);
+    let held = board.changeCount();
+    HELD.store(held, Relaxed);
+    app().check_pasteboard(origin("Notes"));
+    std::thread::sleep(Duration::from_millis(2));
+    select(late);
+    // The test holds readers by count, which can coincide on different pasteboards.
+    if service.changeCount() == held {
+        select(late);
+    }
+    check!("adding a selection can finish while another copy is being read", {
+        app().pending() == 1 && add() && app().pending() == 1
+    });
+    let selected = newest();
+    check!("the service leaves the pending copy out of the collection until it is read", app().menu_number() == "+0");
+    HELD.store(0, Relaxed);
+    check!("an older copy of the same text keeps the selection’s date and origin", {
+        wait_long(mtm, &|| app().pending() == 0) && {
+            let again = newest();
+            again.id == selected.id
+                && again.last_at == selected.last_at
+                && again.app_name.is_none()
+                && again.copies == selected.copies + 1
+        }
+    });
+    check!("the older pending copy joins the collection exactly once", app().menu_number() == "+1");
+    app().stop_collecting();
+    app().apply(settings);
+    delete_all();
+    // SAFETY: this board was created for this test alone, and is no longer needed.
+    unsafe {
+        let _: () = msg_send![&*service, releaseGlobally];
+    }
+}
+
 /// How far from the top of what one sees each clip on show is drawn.
 type Drawn = Vec<(String, f64)>;
 

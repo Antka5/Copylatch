@@ -40,6 +40,7 @@
 
 ## Keeping
 
+- **Add without copying.** Select text in another app and choose **Services → Add to Copylatch**. It saves plain text and leaves the clipboard alone. If the text is already in your history, its existing formatting and details stay. It works during a pause. Copylatch declines the request if the app in front is excluded, including through **Never Save from**. It also declines selections that macOS marks as private.
 - **Coming from Maccy?** Bring its history with you, from the empty panel or from **Settings → History**: dates, pinned clips, their names and images. What Copylatch would not save stays out, and Maccy keeps everything.
 - **A backup or a new Mac.** In **Settings → History**, export a `.copylatch` file and import it again. It keeps text with its formatting, images, dates, names and the order of pinned clips. For copied files it keeps their locations and any text or picture copied with them. Move the files themselves separately. Take your settings too, from **General**.
   - **Anyone with the file can read it.** Deleted clips and hidden keys and card numbers stay out. A key you chose to keep can be in it.

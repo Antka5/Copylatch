@@ -634,6 +634,34 @@ mod tests {
     }
 
     #[test]
+    fn macos_knows_the_service_in_every_language() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/lproj");
+        let mut codes = std::fs::read_dir(root)
+            .expect("service languages")
+            .map(|entry| {
+                let path = entry.expect("service language").path();
+                let strings = std::fs::read_to_string(path.join("ServicesMenu.strings")).expect("service menu strings");
+                let title = strings
+                    .trim()
+                    .strip_prefix(r#""Add to Copylatch" = ""#)
+                    .and_then(|s| s.strip_suffix(r#"";"#))
+                    .expect("the service menu title");
+                assert!(!title.is_empty() && !title.contains('"'), "{path:?}");
+                path.file_stem().expect("language code").to_str().expect("language code as text").to_owned()
+            })
+            .collect::<Vec<_>>();
+        codes.sort_unstable();
+        let mut expected = Language::ALL.map(Language::code);
+        expected.sort_unstable();
+        assert_eq!(codes, expected);
+
+        let plist = include_str!("../../resources/Info.plist");
+        let service = plist.split_once("<key>NSServices</key>").expect("declared service").1;
+        assert!(service.contains("<key>NSMessage</key>") && service.contains("<string>addToHistory</string>"));
+        assert!(!service.contains("<key>NSReturnTypes</key>"));
+    }
+
+    #[test]
     fn translations_keep_numbers_and_shortcut_symbols_in_promises() {
         let marks = include_str!("en.rs").lines().map(str::trim).collect::<Vec<_>>();
         let mut fields = marks

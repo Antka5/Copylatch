@@ -1310,6 +1310,30 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
             plain() && !is_hidden() && !written(&token) && !written(std::str::from_utf8(&letters).unwrap())
         );
     }
+    // `token` is not there as it is, so what counts is that the format is gone.
+    let chinese: Vec<u8> = format!("<i>\u{5b57}</i>{html}").encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let odd = [
+        ("a tag in a comment", format!("<!-- <b title=\" -->{html}").into_bytes(), "open"),
+        ("a tag in a script", format!("<script>let s='<b title=\"';</script>{html}").into_bytes(), "open"),
+        ("a stray quote", format!("<p class=don't>{html}</p>").into_bytes(), "open"),
+        ("an entity", html.replace('_', "&lowbar;").into_bytes(), "open"),
+        ("a broken line", html.replace('_', "_\n").into_bytes(), "open"),
+        ("UTF-16 that begins in Chinese", chinese[6..].to_vec(), "\u{5b57}open"),
+    ];
+    for (name, data, words) in &odd {
+        for with_text in [true, false] {
+            start();
+            let formats = [(uti::TEXT, words.as_bytes()), (uti::HTML, data)];
+            copy(mtm, board, "Notes", &[&formats[usize::from(!with_text)..]]);
+            let r = reps();
+            let only_words = r.len() == 1 && r[0].uti == uti::TEXT && r[0].data == words.as_bytes();
+            check!(format!("{name}, with a text {with_text}"), only_words && !is_hidden() && !written(&token));
+        }
+    }
+    start();
+    let split = rtf.replace("ghp_", r"{\u103}hp_");
+    copy(mtm, board, "Notes", &[&[(uti::TEXT, b"open"), (uti::RTF, split.as_bytes())]]);
+    check!("RTF with a letter in a group", plain());
     start();
     copy(
         mtm,

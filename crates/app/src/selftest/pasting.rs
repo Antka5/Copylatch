@@ -15,7 +15,7 @@ use objc2::runtime::Sel;
 use objc2::{MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationTerminateReply, NSBitmapImageFileType, NSButton, NSEventModifierFlags, NSMenu,
-    NSPasteboard, NSPasteboardItem, NSWindow,
+    NSMenuDelegate, NSPasteboard, NSPasteboardItem, NSWindow,
 };
 use objc2_foundation::{NSNotification, NSString, ns_string};
 use std::cell::Cell;
@@ -395,6 +395,8 @@ pub(super) fn in_turn(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) {
     let pastes = app().times_pasted();
     start(&["uno", "due"], none);
     check!("the first is pasted right away, if chosen so", app().times_pasted() == pastes + 1 && left() == 2);
+    // Nothing can be chosen while ⌘V is still to be pressed.
+    check!("⌘V is pressed", wait(mtm, &|| !app().is_pasting()));
     start(&["uno", "due"], command);
     check!("but not with command", app().times_pasted() == pastes + 1 && paste_all(2) == ["uno", "due"]);
     app().apply(Settings { paste_directly: false, ..app().settings() });
@@ -460,6 +462,276 @@ fn perform(menu: &NSMenu, action: Sel) -> bool {
     let Some(at) = menu.itemArray().iter().position(|i| i.action() == Some(action)) else { return false };
     menu.performActionForItemAtIndex(at as isize);
     true
+}
+
+pub(super) fn opening_with(mtm: MainThreadMarker, board: &NSPasteboard) {
+    use super::{FAIL_OPEN_IMAGE, OPEN_LOOKUPS, OPENED};
+    use crate::open_with::Types;
+    use objc2_foundation::NSURL;
+    use std::fs::{self, Permissions};
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    app().apply(Settings::default());
+    unpin_all();
+    app().clear();
+    let data = app().dir();
+    let root = data.join("Opened");
+    let mode = |p: &Path| fs::metadata(p).expect("mode").permissions().mode() & 0o777;
+    let chmod = |p: &Path, mode| fs::set_permissions(p, Permissions::from_mode(mode)).expect("permissions");
+    let urls =
+        |id| app().to_open(id).expect("openable").iter().map(|u| u.to_file_path().expect("file")).collect::<Vec<_>>();
+    let folder = |paths: &[PathBuf]| paths[0].parent().expect("copy folder").to_owned();
+    let submenu =
+        |m: &NSMenu| m.itemArray().iter().find(|i| i.title().to_string() == tr().open_with).and_then(|i| i.submenu());
+    // AppKit sends this delegate callback when tracking begins. The test stays off screen.
+    let update = |menu: &NSMenu| menu.delegate().expect("submenu delegate").menuNeedsUpdate(menu);
+    let png = painting(36, 27, 1, NSBitmapImageFileType::PNG);
+    let tiff = painting(36, 27, 2, NSBitmapImageFileType::TIFF);
+    copy(mtm, board, "Preview", &[&[(uti::PNG, &png)]]);
+    let id = newest();
+    OPEN_LOOKUPS.set(0);
+    let first_menu = menu_for(&[id]);
+    check!("a picture offers an Open With submenu", submenu(&first_menu).is_some());
+    let first_sub = submenu(&first_menu).expect("picture menu");
+    check!("Open With is reachable from the clip menu without a custom spoken action", {
+        app().with_panel(|p| p.spoken_actions(id).iter().all(|action| action.name().to_string() != tr().open_with))
+            == Some(true)
+    });
+    check!("a closed submenu looks up no apps and writes nothing", OPEN_LOOKUPS.get() == 0 && !root.exists());
+    update(&first_sub);
+    let child = first_sub.itemArray().iter().find(|i| i.action() == Some(sel!(openWith:))).expect("PNG handler");
+    let chosen_app = child.title().to_string();
+    check!("updating the submenu looks up apps once without writing the picture", {
+        OPEN_LOOKUPS.get() == 1 && !root.exists()
+    });
+    let text = |s: &str| {
+        copy(mtm, board, "Notes", &[&[(uti::TEXT, s.as_bytes())]]);
+        newest()
+    };
+    let other = text("different row");
+    let _other_menu = menu_for(&[other]);
+    check!("a retained submenu action still opens its original clip and app", {
+        perform(&first_sub, sel!(openWith:))
+            && OPENED.with_borrow(|opened| {
+                opened.len() == 1 && crate::open_with::name(&opened[0].1).as_deref() == Some(&chosen_app)
+            })
+            && app().with_panel(|_| ()).is_none()
+    });
+    let opened = OPENED.take();
+    let first = opened[0].0[0].to_file_path().expect("picture copy");
+    let parent = first.parent().expect("folder");
+    let substitute = data.join("atomic-save.tmp");
+    fs::write(&substitute, b"changed").expect("temporary contents");
+    check!("a plain save and an atomic replacement of the copy are refused", {
+        mode(&first) == 0o400
+            && mode(parent) == 0o500
+            && fs::write(&first, b"changed").is_err()
+            && fs::rename(&substitute, &first).is_err()
+            && fs::read(&first).ok().as_deref() == Some(&png)
+    });
+    chmod(parent, 0o700);
+    chmod(&first, 0o600);
+    fs::write(&first, b"changed").expect("the owner can edit the copy");
+    let renamed = root.join("renamed");
+    fs::rename(parent, &renamed).expect("the owner can move the copy");
+    spin(mtm, 0.01);
+    let second = urls(id);
+    check!("each opening writes the history bytes to a fresh folder", {
+        second[0] != first
+            && fs::read(&second[0]).ok().as_deref() == Some(&png)
+            && fs::read(&app().image_files(id, 0)[0]).ok().as_deref() == Some(&png)
+    });
+
+    // Capture normally converts small TIFFs to PNG. Model a TIFF that could not be converted.
+    let mixed = Capture {
+        reps: vec![
+            Representation { item: 0, uti: uti::PNG.into(), data: png.clone() },
+            Representation { item: 1, uti: uti::TIFF.into(), data: tiff.clone() },
+        ],
+        ..Capture::default()
+    };
+    let pictures = app().store_mut().insert(&mixed, Kind::Image, None, system::now()).unwrap().id;
+    let count = || fs::read_dir(&root).expect("copies").count();
+    let before = count();
+    FAIL_OPEN_IMAGE.set(Some(1));
+    let dummy_app = NSURL::from_file_path(data.join("Made-up.app")).expect("app URL");
+    app().open_with(pictures, &dummy_app);
+    FAIL_OPEN_IMAGE.set(None);
+    check!(
+        "a failed second export leaves no partial folder or open request",
+        count() == before && OPENED.with_borrow(Vec::is_empty)
+    );
+    let both = urls(pictures);
+    check!("the two distinct formats go together", {
+        both.len() == 2
+            && both[0].parent() == both[1].parent()
+            && fs::read(&both[0]).ok().as_deref() == Some(&png)
+            && fs::read(&both[1]).ok().as_deref() == Some(&tiff)
+    });
+
+    let contains = |types: Types, u: &NSURL| types.apps().iter().any(|a| &**a == u);
+    let all = app().types_of(pictures).expect("picture types").apps();
+    check!("every offered picture handler supports PNG and TIFF", {
+        !all.is_empty()
+            && all.iter().all(|u| {
+                contains(Types::Images(vec![uti::PNG.into()]), u) && contains(Types::Images(vec![uti::TIFF.into()]), u)
+            })
+    });
+    let make_file = |name| {
+        let path = data.join(name);
+        fs::write(&path, b"made-up file").expect("file");
+        path
+    };
+    let pdf = make_file("made-up.pdf");
+    let jpg = make_file("made-up.jpg");
+    let folder_path = data.join("made-up-folder");
+    fs::create_dir(&folder_path).expect("ordinary folder");
+    let no_ext = make_file("made-up-extensionless");
+    let unknown = make_file("made-up.cplatchunknownext");
+    let as_url = |p: &Path| NSURL::from_file_path(p).unwrap().absoluteString().unwrap().to_string();
+    let files = |paths: &[PathBuf]| {
+        let urls: Vec<_> = paths.iter().map(|p| as_url(p)).collect();
+        let data: Vec<_> = urls.iter().map(|u| [(uti::FILE_URL, u.as_bytes())]).collect();
+        let items: Vec<Item<'_>> = data.iter().map(|d| d.as_slice()).collect();
+        copy(mtm, board, "Finder", &items);
+        newest()
+    };
+    let file_id = files(&[pdf.clone(), jpg.clone()]);
+    let all = app().types_of(file_id).expect("file types").apps();
+    check!("the file clip hands out its own two paths", urls(file_id) == [pdf.clone(), jpg.clone()]);
+    check!("every offered file handler supports PDF and JPEG", {
+        !all.is_empty()
+            && all
+                .iter()
+                .all(|u| contains(Types::Files(vec![pdf.clone()]), u) && contains(Types::Files(vec![jpg.clone()]), u))
+    });
+    let other_files = files(&[folder_path, no_ext, unknown]);
+    let names = |paths: Vec<PathBuf>| {
+        Types::Files(paths).apps().iter().filter_map(|u| u.absoluteString()).map(|s| s.to_string()).collect::<Vec<_>>()
+    };
+    check!("an unknown extension has the same handlers as an extensionless file", {
+        let files = urls(other_files);
+        files.len() == 3
+            && !names(vec![files[0].clone()]).is_empty()
+            && !names(vec![files[1].clone()]).is_empty()
+            && names(vec![files[1].clone()]) == names(vec![files[2].clone()])
+    });
+    fs::remove_file(&pdf).expect("remove original");
+    check!("only the existing file is opened", urls(file_id) == [jpg.clone()]);
+    fs::remove_file(&jpg).expect("remove original");
+    check!("a clip with no existing files and a selection of several clips have no Open With", {
+        submenu(&menu_for(&[file_id])).is_none() && submenu(&menu_for(&[id, pictures])).is_none()
+    });
+
+    let url = "https://example.com/ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ";
+    copy(mtm, board, "Safari", &[&[(uti::TEXT, url.as_bytes()), (uti::URL, url.as_bytes())]]);
+    let hidden = newest();
+    app().open_with(hidden, &dummy_app);
+    check!("a genuinely hidden link supplies no type, contents or application launch", {
+        app().store().clip(hidden).unwrap().is_some_and(|c| c.kind == Kind::Link && c.hidden.is_some())
+            && app().types_of(hidden).is_none()
+            && app().to_open(hidden).is_none()
+            && app().to_share(hidden).is_none()
+            && OPENED.with_borrow(Vec::is_empty)
+    });
+    let deleting_menu = menu_for(&[id]);
+    let deleting = submenu(&deleting_menu).expect("submenu");
+    update(&deleting);
+    app().delete(&[id]);
+    check!("a retained menu child and both content paths refuse a clip pending deletion", {
+        perform(&deleting, sel!(openWith:))
+            && OPENED.with_borrow(Vec::is_empty)
+            && app().to_open(id).is_none()
+            && app().to_share(id).is_none()
+            && app().types_of(id).is_none()
+    });
+    app().close_panel();
+    check!("deletion removes earlier opened copies", wait(mtm, &|| !folder(&second).exists()));
+
+    let fake_folder = |clip, hours: i64| root.join(format!("{clip}-{}-0", system::now() - hours * 3_600_000));
+    fs::create_dir_all(&root).unwrap();
+    let ancient = fake_folder(pictures, 48);
+    let future = fake_folder(pictures, -24);
+    let recent = fake_folder(pictures, 20);
+    for p in [&ancient, &future, &recent] {
+        fs::create_dir(p).unwrap();
+    }
+    app().use_in_turn(&[pictures, other], false, false);
+    app().open_panel(false);
+    app().delete(&[other]);
+    // SAFETY: the block takes one timer argument and the timer is never scheduled.
+    let timer = unsafe {
+        objc2_foundation::NSTimer::timerWithTimeInterval_repeats_block(1.0, false, &block2::StackBlock::new(|_| {}))
+    };
+    app().sweep_opened_now_for_test();
+    // SAFETY: the tick takes the timer as an unused argument.
+    let (): () = unsafe { msg_send![app(), tick: &*timer] };
+    check!("the tick sweeps old and future pictures while the queue and Undo are active", {
+        !ancient.exists() && !future.exists() && recent.exists() && app().queue().left() == 2 && app().can_undo()
+    });
+    app().queue().stop();
+    app().close_panel();
+    let loan = fake_folder(pictures, 48);
+    fs::create_dir(&loan).unwrap();
+    let lent = app().use_joined(&[other_files], copylatch_core::several::Separator::NewLine, false);
+    let loan_count = board.changeCount();
+    app().sweep_opened(false).unwrap();
+    check!("the sweep removes old pictures during a file loan without touching the pasteboard", {
+        lent && !loan.exists() && board.changeCount() == loan_count
+    });
+    app().sweep_opened(true).expect("sweep copies");
+
+    let target = data.join("made-up-outside-Opened");
+    let target_child = target.join(fake_folder(pictures, 48).file_name().unwrap());
+    fs::create_dir_all(&target_child).unwrap();
+    fs::write(target_child.join("kept"), b"keep it").unwrap();
+    chmod(&target_child, 0o500);
+    let intact = || mode(&target_child) == 0o500 && fs::read(target_child.join("kept")).unwrap() == b"keep it";
+    symlink(&target, &root).unwrap();
+    let after_root_link = urls(pictures);
+    check!("opening replaces a symlink at Opened without touching its target", {
+        fs::symlink_metadata(&root).unwrap().is_dir() && folder(&after_root_link).starts_with(&root) && intact()
+    });
+    app().sweep_opened(true).unwrap();
+    symlink(&target, &root).unwrap();
+    app().sweep_opened(false).unwrap();
+    check!("a sweep also replaces a symlink at Opened without following it", {
+        fs::symlink_metadata(&root).unwrap().is_dir() && intact()
+    });
+    let child_link = fake_folder(pictures, 48);
+    symlink(&target_child, &child_link).unwrap();
+    app().sweep_opened(false).unwrap();
+    check!("the sweep unlinks a child link without changing the target mode", {
+        fs::symlink_metadata(&child_link).is_err() && intact()
+    });
+    chmod(&target_child, 0o700);
+
+    let latest = urls(pictures);
+    // Let the history trust the date for retention, without changing the Mac's clock.
+    let now = system::now();
+    app().store().enforce(&copylatch_core::Retention::from(&Settings::default()), now - 24 * 3_600_000 - 1).unwrap();
+    app().store().touch(pictures, system::now() - 48 * 3_600_000).unwrap();
+    app().apply(Settings { image_days: 1, ..Settings::default() });
+    app().purge();
+    check!("the retention purge removes the copies of an expired picture", {
+        wait(mtm, &|| !folder(&latest).exists()) && app().store().clip(pictures).unwrap().is_none()
+    });
+    copy(mtm, board, "Preview", &[&[(uti::PNG, &png)]]);
+    let clear = urls(newest());
+    app().clear();
+    check!("clearing the history sweeps its copies", wait(mtm, &|| !folder(&clear).exists()));
+    let mut large = png.clone();
+    large.resize(2_000_000, 42);
+    copy(mtm, board, "Preview", &[&[(uti::PNG, &large)]]);
+    let space_id = newest();
+    let space = urls(space_id);
+    app().apply(Settings { max_mb: 1, ..Settings::default() });
+    app().purge();
+    check!("the space limit also sweeps the copies of a removed picture", {
+        wait(mtm, &|| !folder(&space).exists()) && app().store().clip(space_id).unwrap().is_none()
+    });
+    app().apply(Settings::default());
+    app().sweep_opened(true).unwrap();
 }
 
 pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
@@ -657,6 +929,18 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
             && paste("only one line")
     });
     app().queue().stop();
+    let (stays, goes) = (text("stays"), text("goes"));
+    check!("Next with nothing left to give ends like Stop", {
+        let stalled = app().use_in_turn(&[stays, goes], false, false) && stall("stays");
+        // As when a text that was changed takes the place of another: the queue is not told.
+        app().store().delete(goes).unwrap();
+        stalled
+            && perform(&app().icon_menu(), next)
+            && left() == 0
+            && read() == "stays"
+            && !marked("TransientType")
+            && app().menu_number().is_empty()
+    });
     start();
     assert!(stall("alpha"), "stalled the line queue");
     let saved_menu = app().icon_menu();
@@ -670,6 +954,9 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
     for (at_card, hides) in [(false, true), (true, true), (true, false)] {
         app().apply(Settings { hide_secrets: hides, ..Settings::default() });
         let begun = perform(&menu_for(&[card_clip]), action) && (!at_card || paste("heading"));
+        check!(format!("a promised line is marked as secret: card={at_card}, with hiding={hides}"), {
+            marked("TransientType") && marked("ConcealedType") == (at_card && hides)
+        });
         check!(format!("stopping on a card={at_card}, with hiding={hides}"), {
             begun
                 && perform(&app().icon_menu(), stop)
@@ -681,6 +968,24 @@ pub(super) fn line_by_line(mtm: MainThreadMarker, board: &NSPasteboard) {
                 && app().menu_number().is_empty()
         });
     }
+    app().apply(Settings::default());
+    check!("a hidden clip is marked as secret while it is promised, and while a late reader can have it", {
+        let clip = text(key);
+        app().use_in_turn(&[clip, id], false, false)
+            && app().store().is_hidden(clip).unwrap_or(false)
+            && marked("TransientType")
+            && marked("ConcealedType")
+            && paste(key)
+            && marked("ConcealedType")
+            && {
+                let count = board.changeCount();
+                read() == key && wait(mtm, &|| board.changeCount() != count)
+            }
+            && marked("TransientType")
+            && !marked("ConcealedType")
+            && paste(original)
+    });
+    app().queue().stop();
     start();
     app().open_panel(false);
     app().delete(&[id]);

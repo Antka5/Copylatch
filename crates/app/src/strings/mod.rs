@@ -148,6 +148,8 @@ pub struct Strings {
     pub copy_color: &'static str,
     pub save_image: &'static str,
     pub share: &'static str,
+    pub open_with: &'static str,
+    pub no_app: &'static str,
     pub never_save_from: fn(&str) -> String,
     pub never_and_delete: fn(&str) -> String,
     pub past_question: &'static str,

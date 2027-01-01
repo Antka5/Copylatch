@@ -586,7 +586,7 @@ pub(super) fn commands(mtm: MainThreadMarker, board: &NSPasteboard) {
     let real = [item(t.copy, "⌘c"), pin.clone(), rename.clone(), item(t.save_image, "⌘s"), item(t.open_page, "⌘o")];
     check!(
         "a picture has others",
-        menu(4) == rest(&[&real[..], std::slice::from_ref(&share)].concat(), t.copy_and_delete)
+        menu(4) == rest(&[&real[..], &[share.clone(), item(t.open_with, "")]].concat(), t.copy_and_delete)
     );
     check!("in the preview too", { tips() == [item(t.pin, "⌘P"), item(t.save, "⌘S"), item(t.open_page, "⌘O")] });
     app().apply(Settings { paste_directly: true, ..app().settings() });

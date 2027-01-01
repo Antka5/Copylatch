@@ -135,6 +135,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Copia colore come",
     save_image: "Salva immagine…",
     share: "Condividi…",
+    open_with: "Apri con",
+    no_app: "Nessuna app trovata",
     never_save_from: |app| format!("Non salvare più da {app}"),
     never_and_delete: |app| format!("Non salvare più da {app} ed elimina i suoi elementi non fissati"),
     past_question: "Eliminare anche quello che è già nella cronologia?",

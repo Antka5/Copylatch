@@ -838,6 +838,9 @@ pub(super) fn uninstalling(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
         "after a failed move an ordinary quit clears again",
         titles("conservare").is_empty() && titles("privatissimo").len() == 1
     );
+    let opened = crate::open_with::new_folder(dir, 1).expect("picture copy");
+    std::fs::write(opened.join("picture.png"), b"made-up picture").unwrap();
+    std::fs::set_permissions(&opened, std::fs::Permissions::from_mode(0o500)).unwrap();
     let trashed = uninstall::remove(&bundle, keep);
     let there = trashed.as_ref().is_ok_and(|p| p.join("Contents").exists() && !p.starts_with(dir));
     check!("the app goes to the Trash", there && !bundle.exists());
@@ -850,10 +853,33 @@ pub(super) fn uninstalling(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Pa
     app().apply(Settings::default());
     let left: Vec<_> = std::fs::read_dir(dir).expect("folder").flatten().map(|f| f.path()).collect();
     check!("only the settings are left", left == [history.as_path()]);
+    check!("uninstalling while keeping settings removes the read-only picture copies", !dir.join("Opened").exists());
     let data = std::fs::read(&history).unwrap_or_default();
     check!("with no trace of the clips", !data.windows(12).any(|w| w == b"PRIVATISSIMO"));
     let again = Store::open(&history).expect("the history");
     check!("and a new installation finds them", again.settings().is_ok_and(|s| s.max_mb == 250));
+    drop(again);
+
+    let opened = crate::open_with::new_folder(dir, 1).expect("picture copy");
+    std::fs::write(opened.join("picture.png"), b"made-up picture").unwrap();
+    std::fs::set_permissions(&opened, std::fs::Permissions::from_mode(0o500)).unwrap();
+    check!("uninstalling while keeping history also removes Opened", {
+        app().erase_data(kept).is_ok() && opened.parent().is_some_and(|parent| !parent.exists()) && history.exists()
+    });
+    let locked_copy = crate::open_with::new_folder(dir, 1).expect("picture copy");
+    let unlocked_copy = crate::open_with::new_folder(dir, 2).expect("another picture copy");
+    let extra = dir.join("made-up-uninstall-file");
+    std::fs::write(&extra, b"remove me").unwrap();
+    std::fs::write(locked_copy.join("picture.png"), b"made-up picture").unwrap();
+    std::fs::set_permissions(&locked_copy, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let result = app().erase_data(keep);
+    check!("an unremovable Opened copy is reported and the rest of the removal runs", {
+        result.is_err() && locked_copy.exists() && !unlocked_copy.exists() && !extra.exists()
+    });
+    if locked_copy.exists() {
+        std::fs::set_permissions(&locked_copy, std::fs::Permissions::from_mode(0o700)).unwrap();
+        app().sweep_opened(true).unwrap();
+    }
 
     // Preferences and caches under a made-up name, and a process that has already ended.
     let id = format!("test.copylatch.{}", std::process::id());

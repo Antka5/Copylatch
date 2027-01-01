@@ -12,6 +12,7 @@ mod images;
 mod incoming;
 mod login;
 mod maccy;
+mod open_with;
 mod panel;
 mod pasteboard;
 mod prefs;

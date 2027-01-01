@@ -4,6 +4,7 @@
 use crate::app::{app, several_clips};
 use crate::icons;
 use crate::maccy;
+use crate::open_with;
 use crate::pasteboard::MAX_BYTES;
 use crate::preview::{MAX_ROOM, Picture, Preview, Subject};
 use crate::strings::tr;
@@ -815,7 +816,14 @@ define_class!(
 
     unsafe impl NSMenuDelegate for Panel {
         #[unsafe(method(menuNeedsUpdate:))]
-        fn menu_needs_update(&self, menu: &NSMenu) { self.fill_menu(menu, self.ivars().table.clickedRow()) }
+        fn menu_needs_update(&self, menu: &NSMenu) {
+            // SAFETY: AppKit updates the submenu while its containing menu is alive.
+            if let Some(parent) = unsafe { menu.supermenu() } {
+                self.fill_open_with(menu, &parent);
+            } else {
+                self.fill_menu(menu, self.ivars().table.clickedRow());
+            }
+        }
 
         /// An open menu keeps the mouse for itself, so nobody tells that it has left.
         #[unsafe(method(menuDidClose:))]
@@ -1039,6 +1047,17 @@ define_class!(
 
         #[unsafe(method(shareClip:))]
         fn share_clip(&self, by: Option<&AnyObject>) { self.act(by, |id| app().share(id)) }
+
+        #[unsafe(method(openWith:))]
+        fn open_with(&self, by: Option<&AnyObject>) {
+            let Some(values) = by.and_then(|b| b.downcast_ref::<NSMenuItem>())
+                .and_then(|item| item.representedObject()).and_then(|v| v.downcast::<NSArray>().ok()) else { return };
+            let mut values = values.iter();
+            let Some(id) = values.next().and_then(|v| v.downcast::<NSNumber>().ok()) else { return };
+            let Some(url) = values.next().and_then(|v| v.downcast::<NSURL>().ok()) else { return };
+            self.stop_naming(true);
+            app().open_with(id.as_i64(), &url);
+        }
 
         #[unsafe(method(ignoreApp:))]
         fn ignore_app(&self, by: Option<&AnyObject>) { self.exclude(by, false); }
@@ -4001,6 +4020,50 @@ impl Panel {
         self.add_action(menu, clips, title, symbol, sel!(pinClip:));
     }
 
+    fn add_open_with(&self, menu: &NSMenu, id: i64) {
+        let submenu = NSMenu::initWithTitle(NSMenu::alloc(self.mtm()), &NSString::from_str(tr().open_with));
+        submenu.setDelegate(Some(ProtocolObject::from_ref(self)));
+        self.add_no_app(&submenu);
+        let item = NSMenuItem::new(self.mtm());
+        item.setTitle(&NSString::from_str(tr().open_with));
+        item.setSubmenu(Some(&submenu));
+        views::set_symbol(&item, "arrow.up.forward.app");
+        // SAFETY: the item owns the immutable clip number.
+        unsafe { item.setRepresentedObject(Some(&NSNumber::new_i64(id))) };
+        menu.addItem(&item);
+    }
+
+    fn add_no_app(&self, menu: &NSMenu) {
+        let item = NSMenuItem::new(self.mtm());
+        item.setTitle(&NSString::from_str(tr().no_app));
+        item.setEnabled(false);
+        menu.addItem(&item);
+    }
+
+    fn fill_open_with(&self, menu: &NSMenu, parent: &NSMenu) {
+        let id = parent.itemArray().iter().find_map(|item| {
+            let submenu = item.submenu()?;
+            if !std::ptr::eq(&*submenu, menu) {
+                return None;
+            }
+            item.representedObject()?.downcast::<NSNumber>().ok().map(|id| id.as_i64())
+        });
+        let Some(id) = id else { return };
+        menu.removeAllItems();
+        if let Some(types) = app().types_of(id) {
+            for url in types.apps() {
+                let Some(name) = open_with::name(&url) else { continue };
+                let child = self.add_action(menu, &[id], &name, "", sel!(openWith:));
+                let values = NSArray::<AnyObject>::from_slice(&[&NSNumber::new_i64(id), &url]);
+                // SAFETY: the array owns the immutable clip number and application URL.
+                unsafe { child.setRepresentedObject(Some(&values)) };
+            }
+        }
+        if menu.numberOfItems() == 0 {
+            self.add_no_app(menu);
+        }
+    }
+
     fn add_actions_to_several(&self, menu: &NSMenu, chosen: &[i64]) {
         let add = |title: &str, symbol, action| self.add_action(menu, chosen, title, symbol, action);
         let sum = app().sum(chosen);
@@ -4104,6 +4167,9 @@ impl Panel {
         }
         if app().can_share(&clip) {
             add(tr().share, "square.and.arrow.up", sel!(shareClip:));
+        }
+        if app().types_of(id).is_some() {
+            self.add_open_with(menu, id);
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         if let (Some(bundle), Some(name)) = (&clip.app_id, &clip.app_name)

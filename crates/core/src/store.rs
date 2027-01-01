@@ -657,6 +657,19 @@ impl Store {
         self.noting(r)
     }
 
+    /// The formats of a clip, without reading any of its contents.
+    pub fn representation_types(&self, id: i64) -> Result<Vec<String>> {
+        if !self.has(id)? || self.is_hidden(id)? {
+            return Ok(Vec::new());
+        }
+        self.noting(
+            self.db
+                .prepare_cached("SELECT uti FROM reps WHERE clip = ?1 ORDER BY item, seq")?
+                .query_map([id], |r| r.get(0))?
+                .collect(),
+        )
+    }
+
     fn read_representations(&self, id: i64) -> Result<Vec<Representation>> {
         if !self.has(id)? {
             return Ok(Vec::new());

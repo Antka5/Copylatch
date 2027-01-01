@@ -118,6 +118,8 @@ pub(super) fn editing(mtm: MainThreadMarker, board: &NSPasteboard) {
     );
     check!("from the same page", new.source_url.as_deref() == Some("https://example.com/a"));
 
+    // Nothing can be chosen while ⌘V is still to be pressed.
+    check!("⌘V is pressed", wait(mtm, &|| !app().is_pasting()));
     let e = open(1);
     press_in(mtm, e.window(), 36, "\r", command);
     check!("a text left as it was keeps its formatting", rich() && pasted() == "Cara Anna" && ids().len() == now.len());

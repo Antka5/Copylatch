@@ -99,10 +99,15 @@ pub static WORK: Mutex<Option<PathBuf>> = Mutex::new(None);
 type OnFlush = Box<dyn Fn(&Path) -> Option<i32>>;
 
 thread_local! {
+    pub static OPENED: RefCell<Vec<Opened>> = const { RefCell::new(Vec::new()) };
+    pub static OPEN_LOOKUPS: Cell<usize> = const { Cell::new(0) };
+    pub static FAIL_OPEN_IMAGE: Cell<Option<usize>> = const { Cell::new(None) };
     pub static ARRIVAL_SELECTION_NOTICE: Cell<bool> = const { Cell::new(false) };
     /// The last window presented with a request for the keyboard.
     pub static KEYBOARD_REQUEST: Cell<isize> = const { Cell::new(0) };
 }
+
+type Opened = (Vec<objc2::rc::Retained<objc2_foundation::NSURL>>, objc2::rc::Retained<objc2_foundation::NSURL>);
 
 thread_local! {
     /// What happens right before the installed app is replaced, once.
@@ -555,6 +560,7 @@ pub fn run(mtm: MainThreadMarker) {
             ("updates", &|| updates(mtm, &dir)),
             ("menus", &|| menus(mtm)),
             ("sharing", &|| sharing(mtm, &board, &dir)),
+            ("opening_with", &|| pasting::opening_with(mtm, &board)),
             ("replacing", &|| replacing(&dir)),
             ("downloading", &|| downloading(mtm, &dir)),
             ("old_name", &|| old_name(&dir)),

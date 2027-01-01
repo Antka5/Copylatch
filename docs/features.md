@@ -32,6 +32,7 @@
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
 - **Images** grow when you point at them, and can be dragged into other apps or saved as files.
 - **Share** a clip with AirDrop, Messages, Mail and the other apps in the share menu of macOS: right-click it and choose **Share…**
+- **Open With.** Right-click one picture, file or link to choose an app. With VoiceOver, press ⌃↩ to open the clip menu and reach the submenu. Copylatch gives the app a copy of the picture. To keep your changes, save them somewhere else. For files, the app opens them where they are, as in Finder.
 - **No permissions.** Choosing a clip copies it, with or without formatting, and you paste it. It can also paste by itself, if you turn that on.
 - **No icon in sight?** Open Copylatch again from Finder or Spotlight, and the panel opens.
 

@@ -222,7 +222,9 @@ impl Queue {
             return Put::Gone;
         }
         let promise = |item| Promise::new(app().main_thread(), Source { entry: entry.clone(), give, item });
-        let Some((count, promises)) = pasteboard::promise(app().board(), &reps, give, promise) else {
+        // Who is late gets the one before from this promise.
+        let secret = past.entry.iter().chain([&entry]).any(|e| app().is_secret(e));
+        let Some((count, promises)) = pasteboard::promise(app().board(), &reps, give, secret, promise) else {
             return Put::Refused;
         };
         app().wrote(count);
@@ -308,9 +310,12 @@ impl Queue {
         if !self.stuck() {
             return;
         }
-        let give = self.now.borrow().as_ref().map(|t| t.give);
-        let Some(give) = give.filter(|_| !self.next.borrow().is_empty()) else { return self.stop() };
+        let Some((give, count)) = self.now.borrow().as_ref().map(|t| (t.give, t.count)) else { return };
         self.turn_or_say(give, Past::nothing());
+        // Nothing was left, or all of it had gone: this one stays.
+        if self.now.borrow().as_ref().is_some_and(|t| t.count == count) {
+            self.stop();
+        }
     }
 
     /// Whatever is copied in the meantime ends it.

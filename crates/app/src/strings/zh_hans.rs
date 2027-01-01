@@ -133,6 +133,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "拷贝颜色为",
     save_image: "存储图片…",
     share: "共享…",
+    open_with: "打开方式",
+    no_app: "未找到应用",
     never_save_from: |app| format!("不再存储来自“{app}”的内容"),
     never_and_delete: |app| format!("不再存储来自“{app}”的内容并删除该应用中未置顶的历史项目"),
     past_question: "也要删除历史记录中已有的项目吗？",

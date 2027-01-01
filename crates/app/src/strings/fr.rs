@@ -137,6 +137,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Copier la couleur en",
     save_image: "Enregistrer l’image…",
     share: "Partager…",
+    open_with: "Ouvrir avec",
+    no_app: "Aucune app trouvée",
     never_save_from: |app| format!("Ne plus rien garder de {app}"),
     never_and_delete: |app| format!("Ne plus rien garder de {app} et supprimer ses éléments non épinglés"),
     past_question: "Supprimer aussi les éléments déjà dans l’historique ?",

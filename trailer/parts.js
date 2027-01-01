@@ -24,6 +24,15 @@ function ticket() {
       t(["19:20", "7", "31 A"][i], [20, 150, 270][i], 153, 28, 700, "#1c1917", "v" + i)).join("") + `</div>`;
 }
 
+/// A poster with a real QR code, 380 × 285: it gives https://example.com/jazz.
+function poster() {
+  const [title, day, hour] = WORDS.poster;
+  const t = (s, x, y, size, color) => `<span style="left:${x}px;top:${y}px;font:700 ${size}px/1.1 system-ui;color:${color}">${s}</span>`;
+  return `<div class="poster"><i style="left:-60px;top:120px;width:240px;height:240px;background:#f4691f"></i><i style="left:-10px;top:170px;width:140px;height:140px;background:#ffb27a"></i>` +
+    t(title, 24, 22, 40, "#fff") + t(day, 24, 74, 20, "#ffb27a") + t(hour, 130, 74, 20, "#fff") +
+    `<img src="assets/qr.png" style="left:212px;top:113px;width:144px;height:144px">` + `</div>`;
+}
+
 /// The clips of the film. `tile` is what stands in front of the text.
 const app = name => `background-image:url(assets/app-${name}.png)`;
 const CLIPS = {
@@ -38,10 +47,8 @@ const CLIPS = {
   name: { tile: app("contacts"), t: "Anna Rossi", s: `${WORDS.contacts} · ${WORDS.now}` },
   email: { tile: app("mail"), t: "anna.rossi@example.com", s: `Mail · ${WORDS.now}` },
   code: { tile: app("notes"), t: "K7Q-4RT-92", s: `${WORDS.notes} · ${WORDS.now}` },
-  iban: { tile: app("notes"), t: "NL91 ABNA 0417 1643 00", s: `${WORDS.notes} · ${WORDS.now}` },
-  green: { tile: "background:#34c759", t: "#34C759", s: `${WORDS.notes} · ${WORDS.now}` },
-  sky: { tile: "background:#5ac8fa", t: "#5AC8FA", s: `Safari · ${WORDS.now}` },
-  pink: { tile: "background:#ff375f", t: "#FF375F", s: `Safari · ${WORDS.now}` },
+  address: { tile: app("contacts"), t: WORDS.address.join(" "), s: `${WORDS.contacts} · ${WORDS.now}` },
+  poster: { tile: "", t: `${WORDS.image} 760 × 570`, s: `Safari · ${WORDS.now}`, poster: true },
   key: { tile: "key", t: "••••••••3f9a", s: `${WORDS.terminal} · ${WORDS.left(10)}` },
 };
 
@@ -49,6 +56,7 @@ function row(id, key, parent) {
   const c = CLIPS[id];
   const tile = c.tile === "key" ? `<div class="tile" style="background:var(--tile)">${sym("key", 8.8, 6, 10.4, 16)}</div>`
     : c.ticket ? `<div class="tile" style="overflow:hidden"><div style="position:absolute;left:-10px;top:0;transform:scale(.131);transform-origin:0 0">${ticket()}</div></div>`
+    : c.poster ? `<div class="tile" style="overflow:hidden"><div style="position:absolute;left:-5px;top:0;transform:scale(.1);transform-origin:0 0">${poster()}</div></div>`
     : `<div class="tile" style="${c.tile}"></div>`;
   const e = el("row", `<div class="on"></div>${tile}<div class="t">${c.t}</div><div class="s">${c.s}</div><div class="k">${key ? "⌘" + key : ""}</div><div class="badge"></div>`, parent);
   e.id_ = id;
@@ -79,11 +87,12 @@ function panel(theme, sections, hints, parent) {
   return p;
 }
 
-function preview(theme, pic, height, facts, buttons, parent) {
+/// `lines` is how many the buttons take.
+function preview(theme, pic, height, facts, buttons, parent, lines = 1) {
   const p = el(`preview ${theme}`, `<div class="pic" style="height:${height}px">${pic}</div>` +
     facts.map(([a, b], i) => `<div class="fact" style="top:${height + 24 + i * 20}px"><span>${a}</span><b>${b}</b></div>`).join("") +
     `<div class="btns">${buttons.map(b => `<span>${b}</span>`).join("")}</div>`, parent);
-  p.style.height = height + 24 + facts.length * 20 + 42 + "px";
+  p.style.height = height + 24 + facts.length * 20 + 16 + lines * 26 + "px";
   return p;
 }
 

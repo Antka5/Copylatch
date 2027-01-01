@@ -123,15 +123,21 @@ function type(p, text, t, step) {
 
 const icon = await fetch("../assets/icon.svg").then(r => r.text());
 
-/// The carabiner opens its gate, takes the tags and swings.
+/// The carabiner opens its gate, takes the tags and swings. The names inside each icon are its
+/// own: with the same ones, a second icon would use the clips of the first, and those of a hidden
+/// scene cut everything away. Then the ring lies on the tag instead of going through its hole.
+let rigs = 0;
 function rig(parent, size) {
-  const box = el("abs", icon, parent), svg = box.querySelector("svg"), ns = "http://www.w3.org/2000/svg";
+  const own = `icon${++rigs}-`, mine = icon.replace(/\bid="/g, `id="${own}`).replace(/url\(#/g, `url(#${own}`);
+  const box = el("abs", mine, parent), svg = box.querySelector("svg"), ns = "http://www.w3.org/2000/svg";
   svg.setAttribute("width", size);
   svg.setAttribute("height", size);
   svg.style.overflow = "visible";
   const [, under, edge, clipped] = svg.children;
   clipped.removeAttribute("clip-path");
   const [tile, shade, left, right, front, ring, over, rim] = clipped.children;
+  // Only the tags may hang out of the tile. Its light edge stays inside, as in the icon.
+  rim.setAttribute("clip-path", `url(#${own}tile)`);
   const body = document.createElementNS(ns, "g");
   tile.after(body);
   body.append(shade, left, right, front, ring, over);
@@ -376,113 +382,236 @@ const three = scene("ink");
   cue("pop", 22.5);
 }
 
-// MARK: 4. One by one
+// MARK: 4. Collect, then paste in order
 
-const FORM = ["name", "email", "code"];
+/// The number by the icon in the menu bar, from `steps` of [time, text].
+function counter(bar, steps) {
+  px(bar.count, { left: "auto", right: 1920 - 1470 });
+  painters.push(now => (bar.count.textContent = steps.reduce((a, [t, n]) => (now >= t ? n : a), "")));
+}
+const blink = (bar, t) => T.fromTo(bar.icon, { scale: 1 }, { scale: 1.3, duration: 0.1, yoyo: true, repeat: 1, immediateRender: false }, t);
+
+/// The menu of the icon. `lines` are [symbol, words], or nothing for a line between them.
+function menu(lines, parent) {
+  const m = el("menu", lines.map(l => (l ? `<div class="item">${sym(l[0], 12, 4, 14, 14)}${l[1]}${l[2] ? "<u>›</u>" : ""}</div>` : "<hr>")).join(""), parent);
+  m.items = m.querySelectorAll(".item");
+  gsap.set(m, { x: 1470, y: 58, scale: 1.55, transformOrigin: "0 0", opacity: 0 });
+  return m;
+}
+const MENU = [["doc.badge.plus", WORDS.mNew], ["square.stack", WORDS.mCollect], ["list.clipboard", WORDS.mOpen], ["pause.circle", WORDS.mPause, true],
+  ["clock.arrow.circlepath", WORDS.mLast, true], ["trash", WORDS.mClear], null, ["info.circle", WORDS.mAbout], ["arrow.triangle.2.circlepath", WORDS.mUpdate], ["gear", WORDS.mSettings], null, ["xmark.rectangle", WORDS.mQuit]];
+/// It opens at `t`, and the cursor chooses a line half a second later.
+function pick(m, cursor, n, t) {
+  const at = 58 + (m.items[n].offsetTop + 11) * 1.55;
+  T.set(m, { opacity: 1 }, t);
+  T.to(cursor, { x: 1640, y: at, duration: 0.4, ease: "power2.inOut" }, t + 0.08);
+  T.set(m.items[n], { background: "#0071ee", color: "#fff" }, t + 0.36);
+  T.to(cursor, { scale: 0.86, duration: 0.06, yoyo: true, repeat: 1, transformOrigin: "0 0" }, t + 0.58);
+  T.to(m, { opacity: 0, duration: 0.12 }, t + 0.66);
+  cue("tick", t);
+  cue("tick", t + 0.62);
+}
+
+const chip = (text, parent) => px(el("abs chip-out", text, parent), { opacity: 0 });
+/// What waits at the icon goes where the cursor of the text is, one for each ⌘V.
+function pour(s, k, chips, fields, spots, times) {
+  times.forEach((t, i) => {
+    const g = chips[i], f = fields[i], [x, y] = spots[i], next = times[i + 1];
+    press(k.children[0], t);
+    press(k.children[1], t);
+    T.set(g, { x: 1440, y: 0, scale: 0.12, opacity: 1 }, t);
+    T.to(g, { x, duration: 0.25, ease: "power2.out" }, t + 0.01);
+    T.to(g, { y, duration: 0.25, ease: "power2.in" }, t + 0.01);
+    T.to(g, { scale: 1, duration: 0.25, ease: "power2.out" }, t + 0.01);
+    T.to(g, { opacity: 0, duration: 0.1 }, t + 0.27);
+    T.fromTo(f.querySelector(".v"), { opacity: 0, scale: 1.12, transformOrigin: "0 50%" }, { opacity: 1, scale: 1, duration: 0.3 }, t + 0.25);
+    T.fromTo(f, { backgroundColor: "#ffe3d0" }, { backgroundColor: "#fbfbfd", duration: 0.7, ease: "power1.in", immediateRender: false }, t + 0.25);
+    T.to(f.firstChild, { opacity: 0, duration: 0.1 }, t + 0.32);
+    if (next) T.to(fields[i + 1].firstChild, { opacity: 1, duration: 0.1 }, t + 0.34);
+    cue("paste" + i, t + 0.25);
+  });
+}
+/// A window with its fields, still empty.
+function formOf(title, heading, labels, values, [x, y, w, h], parent) {
+  const win = windowOf(title, w, h, parent);
+  px(el("", heading, win), { position: "absolute", left: "48px", top: "92px", font: "700 46px system-ui", letterSpacing: "-.02em" });
+  win.fields = labels.map((l, i) => {
+    const top = 172 + i * 130;
+    px(el("", l, win), { position: "absolute", left: "50px", top, font: "500 24px/30px system-ui", color: "#6b6f7a" });
+    return px(el("input", `<div class="ring"></div><span class="v" style="display:inline-block;opacity:0">${values[i]}</span>`, win), { top: top + 38 });
+  });
+  win.spots = labels.map((_, i) => [x + 48, y + 172 + i * 130 + 38]);
+  return win;
+}
+
 const four = scene("paper");
 {
   loops(four, "#16181d", 0.035);
   const bar = menubar(four.cam);
   bar.style.setProperty("--bar", "#ffffffb0");
   wipe(three, four, 23.5, { x: 400, y: 1500, r: -45 });
-  const p = panel("dark", [[WORDS.today, ["name", "lunch", "email", "git", "code", "milk"]]], [`↩ ${WORDS.copy}`, `⌥↩ ${WORDS.byOne}`, `⌘⌫ ${WORDS.del}`], four.cam);
-  place(p, PANEL);
-  const pick = say(WORDS.three, 80, 250, 540, four.cam, LANG === "it" ? 100 : 128);
-  sayIn(pick, 24.2);
-  const cursor = el("cursor", CURSOR, four.cam), times = [25, 25.5, 26];
-  T.fromTo(cursor, { x: 1000, y: 1150 }, { x: 1560, y: PANEL[1] + (p.rows.name.y0 + 22) * S, duration: 0.75, ease: "power3.inOut" }, 24.2);
-  const list = [1, 2, 3].map(n => {
-    const e = el("preview dark", `<div style="position:absolute;left:12px;top:12px;font-weight:700">${n === 1 ? "" : WORDS.selected(n)}</div>` +
-      FORM.slice(0, n).map((id, i) => `<div style="position:absolute;left:12px;top:${34 + i * 20}px;font-size:12px"><span style="color:var(--soft);margin-right:12px">${i + 1}</span>${CLIPS[id].t}</div>`).join("") +
-      `<div class="btns"><span>${WORDS.bCopy}</span><span>${WORDS.bOne}</span><span>${WORDS.bPin}</span></div>`, four.cam);
-    e.style.height = 34 + n * 20 + 42 + "px";
-    place(e, PREVIEW);
-    gsap.set(e, { opacity: 0 });
-    return e;
+  const size = LANG === "it" ? 116 : 124, a = say(WORDS.collect, 80, 230, 600, four.cam, size), b = say(WORDS.order, 80, 230, 620, four.cam, size);
+  sayIn(a, 24.2);
+
+  // Three places to copy from.
+  const from = WORDS.trip.map(([label, value, title, line], i) => {
+    const x = [760, 1010, 800][i], y = [140, 420, 700][i], w = px(windowOf(title, 720, 250, four.cam), {});
+    px(el("", line, w), { position: "absolute", left: "36px", top: "88px", font: "500 26px/34px system-ui", color: "#6b6f7a" });
+    w.mark = px(el("", `<i></i><span>${value}</span>`, w), { position: "absolute", left: "28px", top: "138px", padding: "6px 10px", font: "700 42px/52px system-ui", letterSpacing: "-.02em" });
+    px(w.mark.firstChild, { position: "absolute", inset: 0, borderRadius: "6px", background: "#b3d7ff", transformOrigin: "0 50%" });
+    px(w.mark.lastChild, { position: "relative" });
+    T.fromTo(w, { x, y: 1180, rotation: [-3, 3, -2][i] }, { x, y, rotation: 0, duration: 0.7, ease: "expo.out" }, 24.85 + i * 0.1);
+    T.to(w, { y: 1250, rotation: [-5, 4, -4][i], duration: 0.45, ease: "power2.in" }, 27.72 + i * 0.05);
+    w.at = [x + 28, y + 138];
+    return w;
   });
-  FORM.forEach((id, i) => {
-    const r = p.rows[id], t = times[i], badge = r.querySelector(".badge");
-    if (i) T.to(cursor, { y: PANEL[1] + (r.y0 + 22) * S, x: 1560 + i * 20, duration: 0.34, ease: "power2.inOut" }, t - 0.38);
-    T.to(cursor, { scale: 0.86, duration: 0.06, transformOrigin: "0 0" }, t - 0.05);
-    T.to(cursor, { scale: 1, duration: 0.2 }, t + 0.03);
-    select(r, t);
-    badge.textContent = i + 1;
-    T.set(r.querySelector(".k"), { opacity: 0 }, t);
-    T.fromTo(badge, { scale: 0, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.35, ease: "back.out(3)" }, t);
-    if (i) T.set(list[i], { opacity: 1 }, t), T.set(list[i - 1], { opacity: 0 }, t);
+  const copy = px(keys(["⌘", "C"], four.cam), { left: 80, top: 690 }), paste = px(keys(["⌘", "V"], four.cam), { left: 80, top: 690 });
+  gsap.set([copy, paste], { scale: 1.35, transformOrigin: "0 0" });
+  keysIn(copy, 25);
+  const chips = WORDS.trip.map(([, value]) => chip(value, four.cam));
+  [25.5, 26.125, 26.75].forEach((t, i) => {
+    const [x, y] = from[i].at, g = chips[i];
+    T.fromTo(from[i].mark.firstChild, { scaleX: 0 }, { scaleX: 1, duration: 0.25, ease: "power2.inOut" }, t - 0.3);
+    press(copy.children[0], t);
+    press(copy.children[1], t);
+    T.set(g, { x, y, scale: 1, opacity: 1 }, t + 0.03);
+    T.to(g, { x: 1470, duration: 0.36, ease: "power1.in" }, t + 0.06);
+    T.to(g, { y: -6, scale: 0.12, duration: 0.36, ease: "power2.in" }, t + 0.06);
+    T.set(g, { opacity: 0 }, t + 0.42);
+    blink(bar, t + 0.4);
     cue("pick" + i, t);
   });
-  T.fromTo(list[1], { x: PREVIEW[0] + 60 }, { x: PREVIEW[0], duration: 0.4 }, 25.5);
+  keysOut(copy, 27.15);
+  counter(bar, [[24.66, "+0"], [25.92, "+1"], [26.54, "+2"], [27.17, "+3"], [27.86, "3"], [29, "2"], [29.75, "1"], [30.5, ""]]);
 
-  const go = px(keys(["⌥", "↩"], four.cam), { left: 80, top: 640 }), v = px(keys(["⌘", "V"], four.cam), { left: 80, top: 800 });
-  gsap.set([go, v], { scale: 1.35, transformOrigin: "0 0" });
-  keysIn(go, 26.05);
-  press(go.children[0], 26.7);
-  press(go.children[1], 26.75);
-  T.to(cursor, { x: 1700, y: 1200, duration: 0.6, ease: "power2.in" }, 26.4);
-  shut(p, 26.8);
-  T.to(list[2], { opacity: 0, duration: 0.15 }, 26.8);
-  keysOut(go, 27.1);
-  sayOut(pick, 26.75);
-  const one = say(WORDS.one, 80, 200, 680, four.cam, LANG === "it" ? 104 : 124);
-  sayIn(one, 27);
+  // Its own menu begins it, and ends it.
+  const first = menu(MENU, four.cam), then = menu([["list.number", WORDS.mOrder], ["stop.circle", WORDS.mStop], null, MENU[0], ...MENU.slice(2)], four.cam);
+  const cursor = el("cursor", CURSOR, four.cam);
+  T.fromTo(cursor, { x: 1300, y: 700 }, { x: 1490, y: 26, duration: 0.45, ease: "power3.inOut" }, 23.55);
+  pick(first, cursor, 1, 24.02);
+  T.to(cursor, { x: 1800, y: 560, duration: 0.4, ease: "power2.inOut" }, 24.8);
+  T.to(cursor, { x: 1490, y: 26, duration: 0.4, ease: "power2.inOut" }, 26.8);
+  pick(then, cursor, 0, 27.22);
+  T.to(cursor, { x: 1980, y: 700, duration: 0.5, ease: "power2.in" }, 28);
+  cue("latch", 27.86, 0.7);
+  sayOut(a, 27.6);
+  sayIn(b, 27.95);
 
-  // They wait at the icon, which says how many are left.
-  const waiting = FORM.map((id, i) => {
-    const g = px(el("abs", CLIPS[id].t, four.cam), { padding: "14px 26px", borderRadius: "18px", background: "linear-gradient(#ff8f42,#ee5a14)", color: "#fff", font: "600 30px system-ui", whiteSpace: "pre", boxShadow: "0 14px 30px #0b0c0f40", opacity: 0 });
-    const y = PANEL[1] + p.rows[id].y0 * S + 8;
-    T.set(g, { x: PANEL[0] + 100, y, opacity: 1, scale: 1 }, 26.8);
-    T.to(g, { x: 1420, duration: 0.4, ease: "power1.in" }, 26.84 + i * 0.06);
-    T.to(g, { y: -10, scale: 0.12, duration: 0.4, ease: "power2.in" }, 26.84 + i * 0.06);
-    T.set(g, { opacity: 0 }, 27.25 + i * 0.06);
-    return g;
-  });
-  const counts = [3, 2, 1].map(n => px(el("", n, bar), { left: 1450, opacity: 0, fontWeight: 600 }));
-  T.set(counts[0], { opacity: 1 }, 27.25);
-  T.fromTo(bar.icon, { scale: 1 }, { scale: 1.35, duration: 0.12, yoyo: true, repeat: 1 }, 27.2);
-  cue("latch", 27.25, 0.7);
-
-  const win = windowOf(WORDS.form, 940, 800, four.cam);
-  T.fromTo(win, { x: 860, y: 1200, rotation: -3 }, { x: 860, y: 150, rotation: 0, duration: 0.8, ease: "expo.out" }, 27.1);
-  px(el("", WORDS.booking, win), { position: "absolute", left: "48px", top: "100px", font: "700 46px system-ui", letterSpacing: "-.02em" });
-  const fields = WORDS.labels.map((l, i) => {
-    const y = 186 + i * 134;
-    px(el("", l, win), { position: "absolute", left: "50px", top: y + "px", font: "500 24px/30px system-ui", color: "#6b6f7a" });
-    const f = px(el("input", `<div class="ring"></div><span class="v" style="display:inline-block;opacity:0">${CLIPS[FORM[i]].t}</span>`, win), { top: y + 38 });
-    return f;
-  });
-  const button = px(el("", WORDS.form, win), { position: "absolute", left: "48px", bottom: "44px", width: "844px", height: "84px", borderRadius: "18px", background: "#d6d9e0", color: "#fff", font: "600 32px/84px system-ui", textAlign: "center" });
-  const done = px(el("", `<svg width="38" height="38" viewBox="0 0 38 38" style="vertical-align:-7px;margin-right:14px"><path d="M5 20l10 10L33 8" fill="none" stroke="#fff" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="42" stroke-dashoffset="42"/></svg>${WORDS.done}`, win), { position: "absolute", left: "48px", bottom: "44px", width: "844px", height: "84px", borderRadius: "18px", background: "#22a565", color: "#fff", font: "600 32px/84px system-ui", textAlign: "center", opacity: 0 });
-  keysIn(v, 27.5);
-  T.to(fields[0].firstChild, { opacity: 1, duration: 0.15 }, 27.7);
-  [28, 28.75, 29.5].forEach((t, i) => {
-    const g = waiting[i], y = 150 + 186 + i * 134 + 38;
-    press(v.children[0], t);
-    press(v.children[1], t);
-    T.set(g, { x: 1440, y: 0, scale: 0.12, opacity: 1 }, t);
-    T.to(g, { x: 860 + 48, duration: 0.25, ease: "power2.out" }, t + 0.01);
-    T.to(g, { y, duration: 0.25, ease: "power2.in" }, t + 0.01);
-    T.to(g, { scale: 1, duration: 0.25, ease: "power2.out" }, t + 0.01);
-    T.to(g, { opacity: 0, duration: 0.1 }, t + 0.27);
-    T.fromTo(fields[i].querySelector(".v"), { opacity: 0, scale: 1.12, transformOrigin: "0 50%" }, { opacity: 1, scale: 1, duration: 0.3 }, t + 0.25);
-    T.fromTo(fields[i], { backgroundColor: "#ffe3d0" }, { backgroundColor: "#fbfbfd", duration: 0.7, ease: "power1.in", immediateRender: false }, t + 0.25);
-    T.set(counts[i], { opacity: 0 }, t);
-    if (i < 2) {
-      T.set(counts[i + 1], { opacity: 1 }, t);
-      T.to(fields[i].firstChild, { opacity: 0, duration: 0.12 }, t + 0.35);
-      T.to(fields[i + 1].firstChild, { opacity: 1, duration: 0.12 }, t + 0.35);
-    }
-    cue("paste" + i, t + 0.25);
-  });
-  T.to(fields[2].firstChild, { opacity: 0, duration: 0.12 }, 30);
-  T.to(done, { opacity: 1, duration: 0.15 }, 30.25);
-  T.fromTo(done, { scale: 0.97 }, { scale: 1, duration: 0.4, ease: "back.out(4)" }, 30.25);
-  T.to(done.querySelector("path"), { strokeDashoffset: 0, duration: 0.3 }, 30.3);
-  drift(four, 28, 4, 16);
-  cue("done", 30.25);
+  const spot = [850, 180, 940, 640], win = formOf(WORDS.plan, "Amsterdam", WORDS.trip.map(t => t[0]), WORDS.trip.map(t => t[1]), spot, four.cam);
+  T.fromTo(win, { x: spot[0], y: 1200, rotation: -3 }, { x: spot[0], y: spot[1], rotation: 0, duration: 0.8, ease: "expo.out" }, 28);
+  win.fields[0].firstChild.style.opacity = 1;
+  four.cam.append(...chips);
+  keysIn(paste, 28.35);
+  pour(four, paste, chips, win.fields, win.spots, [29, 29.75, 30.5]);
+  cue("done", 31);
+  drift(four, 28.9, 4.3, 12);
 }
 
-// MARK: 5. Four short ones
+// MARK: 5. One text, one line at a time
+
+const five = scene("orange");
+{
+  loops(five, "#fff", 0.1);
+  const bar = menubar(five.cam);
+  wipe(four, five, 32.25, { x: 1500, y: 1500 });
+  const p = panel("dark", [[WORDS.today, ["address", "lunch", "link", "git", "milk"]]], [`↩ ${WORDS.copy}`, `⌘P ${WORDS.pinKey}`, `⌘⌫ ${WORDS.del}`], five.cam);
+  place(p, PANEL);
+  const page = preview("dark", `<div style="padding:4px 6px;font-size:12px;line-height:16px">${WORDS.address.map(l => `<div class="line-of"><i></i><span>${l}</span></div>`).join("")}</div>`, 74,
+    [[WORDS.app, WORDS.contacts], [WORDS.copied, WORDS.when]], [WORDS.bPin, WORDS.bEdit], five.cam);
+  place(page, PREVIEW);
+  const size = LANG === "it" ? 104 : 124, a = say(WORDS.whole, 80, 210, 540, five.cam, size), b = say(WORDS.lines, 80, 210, 640, five.cam, size);
+  b.style.color = "#fff";
+  sayIn(a, 32.95);
+  select(p.rows.address, 33);
+  cue("tick", 33.1);
+  // The four lines, one after the other.
+  page.querySelectorAll(".line-of i").forEach((l, i) => {
+    T.fromTo(l, { scaleX: 0 }, { scaleX: 1, duration: 0.2, ease: "power2.out" }, 33.5 + i * 0.125);
+    cue("scan" + (i % 3), 33.5 + i * 0.125);
+  });
+  const go = px(keys(["⌥", "↩"], five.cam), { left: 80, top: 640 }), v = px(keys(["⌘", "V"], five.cam), { left: 80, top: 690 });
+  gsap.set([go, v], { scale: 1.35, transformOrigin: "0 0" });
+  keysIn(go, 33.6);
+  press(go.children[0], 34.25);
+  press(go.children[1], 34.3);
+  shut(p, 34.35);
+  T.to(page, { opacity: 0, duration: 0.15 }, 34.35);
+  keysOut(go, 34.55);
+  sayOut(a, 34.35);
+  sayIn(b, 34.7);
+  const spot = [860, 100, 940, 750], win = formOf(WORDS.shop, WORDS.ship, WORDS.parts, WORDS.address, spot, five.cam);
+  T.fromTo(win, { x: spot[0], y: 1200, rotation: 3 }, { x: spot[0], y: spot[1], rotation: 0, duration: 0.8, ease: "expo.out" }, 34.45);
+  win.fields[0].firstChild.style.opacity = 1;
+  const chips = WORDS.address.map((text, i) => {
+    const g = chip(text, five.cam), t = 34.35 + i * 0.05;
+    T.set(g, { x: PREVIEW[0] + 30, y: PREVIEW[1] + 20 + i * 30, scale: 0.6, opacity: 1 }, 34.35);
+    T.to(g, { x: 1450, duration: 0.4, ease: "power1.in" }, t);
+    T.to(g, { y: -10, scale: 0.12, duration: 0.4, ease: "power2.in" }, t);
+    T.set(g, { opacity: 0 }, t + 0.4);
+    return g;
+  });
+  blink(bar, 34.8);
+  cue("latch", 34.8, 0.7);
+  counter(bar, [[34.78, "4"], [35.5, "3"], [36, "2"], [36.5, "1"], [37, ""]]);
+  keysIn(v, 34.9);
+  pour(five, v, chips, win.fields, win.spots, [35.5, 36, 36.5, 37]);
+  cue("done", 37.5);
+  drift(five, 35.3, 3.9, 10);
+}
+
+// MARK: 6. The link of a QR code
+
+const six = scene("paper");
+{
+  loops(six, "#16181d", 0.035);
+  const bar = menubar(six.cam);
+  bar.style.setProperty("--bar", "#ffffffb0");
+  wipe(five, six, 38.25, { x: 300, y: 1500, r: -50 });
+  const p = panel("dark", [[WORDS.today, ["poster", "lunch", "link", "git", "milk"]]], [`↩ ${WORDS.copy}`, `⌘P ${WORDS.pinKey}`, `⌘⌫ ${WORDS.del}`], six.cam);
+  place(p, PANEL);
+  select(p.rows.poster, 38.25);
+  const page = preview("dark", `<div style="transform:scale(.6526);transform-origin:0 0">${poster()}</div>`, 186,
+    [[WORDS.app, "Safari"], [WORDS.copied, WORDS.when], [WORDS.qr, "https://example.com/jazz"], [WORDS.dims, "760 × 570"], [WORDS.size, "92 KB"]],
+    [WORDS.bPin, WORDS.bSave, WORDS.bText, WORDS.bLink], six.cam, 2);
+  place(page, PREVIEW);
+  const size = LANG === "it" ? 104 : 116, a = say(WORDS.code, 80, 210, 530, six.cam, size), b = say(WORDS.itsLink, 80, 210, 600, six.cam, size);
+  sayIn(a, 38.95);
+  const ring = el("ring-of", "", page.querySelector(".poster")), fact = page.querySelectorAll(".fact")[2];
+  T.fromTo(ring, { opacity: 0, scale: 1.25 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2)" }, 39.25);
+  T.to(fact.querySelectorAll("span,b"), { color: "#ff9a57", duration: 0.2 }, 39.5);
+  cue("scan0", 39.25);
+  cue("found", 39.5);
+  const row = page.querySelector(".btns"), link = row.lastChild, cursor = el("cursor", CURSOR, six.cam);
+  const x = PREVIEW[0] + (row.offsetLeft + link.offsetLeft + link.offsetWidth * 0.5) * S, y = PREVIEW[1] + (row.offsetTop + link.offsetTop + 9) * S;
+  T.fromTo(cursor, { x: 1000, y: 1150 }, { x, y, duration: 0.7, ease: "power3.inOut" }, 39.4);
+  T.set(link, { background: "#0071ee", color: "#fff" }, 40.1);
+  T.to(cursor, { scale: 0.86, duration: 0.06, yoyo: true, repeat: 1, transformOrigin: "0 0" }, 40.18);
+  cue("pick0", 40.25);
+  T.to(cursor, { x: 1980, y: 900, duration: 0.5, ease: "power2.in" }, 40.5);
+  shut(p, 40.4);
+  T.to(page, { opacity: 0, duration: 0.15 }, 40.4);
+  sayOut(a, 40.15);
+  sayIn(b, 40.5);
+  const win = windowOf("", 1000, 700, six.cam);
+  T.fromTo(win, { x: 800, y: 1200, rotation: 3 }, { x: 800, y: 190, rotation: 0, duration: 0.6, ease: "expo.out" }, 40.4);
+  const bar2 = px(el("input", `<div class="ring" style="opacity:1"></div><span class="v" style="display:inline-block;opacity:0">https://example.com/jazz</span>`, win), { top: 92 });
+  for (const [left, top, width, height] of [[48, 204, 420, 440], [508, 204, 444, 46], [508, 274, 444, 26], [508, 318, 444, 26], [508, 362, 300, 26]])
+    px(el("", "", win), { position: "absolute", left, top, width, height, borderRadius: "14px", background: "#eef0f4" });
+  const g = chip("https://example.com/jazz", six.cam), v = px(keys(["⌘", "V"], six.cam), { left: 80, top: 690 });
+  T.set(g, { x: x - 60, y: y - 20, scale: 0.5, opacity: 1 }, 40.27);
+  T.to(g, { x: 90, y: 560, scale: 1, duration: 0.45, ease: "power3.inOut" }, 40.3);
+  gsap.set(v, { scale: 1.35, transformOrigin: "0 0" });
+  keysIn(v, 40.45);
+  press(v.children[0], 41);
+  press(v.children[1], 41);
+  T.to(g, { x: 848, y: 282, duration: 0.24, ease: "power3.in" }, 41.01);
+  T.set(g, { opacity: 0 }, 41.26);
+  T.fromTo(bar2.querySelector(".v"), { opacity: 0, scale: 1.12, transformOrigin: "0 50%" }, { opacity: 1, scale: 1, duration: 0.3 }, 41.25);
+  T.fromTo(bar2, { backgroundColor: "#ffe3d0" }, { backgroundColor: "#fbfbfd", duration: 0.7, ease: "power1.in", immediateRender: false }, 41.25);
+  cue("paste2", 41.25);
+}
+
+// MARK: 7. Keys, and a new Mac
 
 const BIG = 2.05, SIDE = [965, 0];
 function short(look, sections, t) {
@@ -496,125 +625,81 @@ function short(look, sections, t) {
   return s;
 }
 
-const five = short("orange", [[WORDS.today, ["color", "green", "sky", "pink", "lunch", "link"]]], 31.25);
+const seven = short("ink", [[WORDS.today, ["key", "lunch", "link", "git", "milk"]]], 42);
 {
-  wipe(four, five, 31.25, { x: 1500, y: 1500 });
-  const p = five.panel, ids = ["color", "green", "sky", "pink"], times = [32, 32.5, 33, 33.5];
-  five.style.background = "#ff8800";
-  const c = say(WORDS.colors, 90, 380, 860, five.cam, 150);
-  sayIn(c, 31.95, 0.07);
-  choose(p, ids, times, DARK);
-  ids.forEach((id, i) => {
-    if (!i) return;
-    // The colour comes out of its tile and fills everything.
-    const x = SIDE[0] + 34 * BIG, y = p.at + (p.rows[id].y0 + 19) * BIG;
-    const d = px(el("abs", ""), { width: "100px", height: "100px", left: x - 50 + "px", top: y - 50 + "px", borderRadius: "50%", background: CLIPS[id].t });
-    c.before(d);
-    five.cam.prepend(...[...five.cam.querySelectorAll(":scope > .abs")]);
-    T.fromTo(d, { scale: 0 }, { scale: 38, duration: 0.42, ease: "power2.in" }, times[i] - 0.06);
-  });
-}
-
-const six = short("orange", [[WORDS.pinned, ["team"]], [WORDS.today, ["lunch", "iban", "link", "git"]]], 34);
-{
-  wipe(five, six, 34, { x: 300, y: 1500, r: -50 });
-  loops(six, "#fff", 0.1);
-  six.cam.append(six.panel);
-  const p = six.panel, r = p.rows.iban, title = r.querySelector(".t");
-  const a = say(WORDS.name, 90, 370, 860, six.cam, LANG === "it" ? 120 : 150), b = say(WORDS.pin, 90, LANG === "it" ? 510 : 540, 860, six.cam, LANG === "it" ? 120 : 150);
-  b.style.color = "#fff";
-  sayIn(a, 34.7);
-  choose(p, ["iban"], [34.75], DARK);
-  // The name goes where the number was.
-  const box = px(el("", "", r), { position: "absolute", left: "46px", top: "2px", width: "200px", height: "19px", borderRadius: "5px", background: "#1e1e1e", boxShadow: "0 0 0 1.5px #7fb8ff", opacity: 0 });
-  const named = px(el("t", [...WORDS.iban].map(c => `<span style="opacity:0">${c}</span>`).join(""), r), { color: "#fff" });
-  T.set(title, { opacity: 0 }, 35);
-  T.set(box, { opacity: 1 }, 35);
-  [...named.children].forEach((l, i) => (T.set(l, { opacity: 1 }, 35.05 + i * 0.1), cue("type", 35.05 + i * 0.1)));
-  T.set(box, { opacity: 0 }, 35.6);
-  sayIn(b, 35.65);
-  r.style.zIndex = 2;
-  T.to(r, { y: 96 - r.y0, duration: 0.5, ease: "back.out(1.2)" }, 35.75);
-  T.fromTo(r, { scale: 1 }, { scale: 1.05, duration: 0.2, yoyo: true, repeat: 1, ease: "power1.inOut" }, 35.75);
-  T.to([p.rows.team, p.sects[WORDS.today], p.rows.lunch], { y: 38, duration: 0.45, ease: "power3.out" }, 35.75);
-  number(p, ["iban", "team", "lunch"], 35.75);
-  cue("latch", 35.75, 0.8);
-}
-
-const seven = short("ink", [[WORDS.today, ["key", "lunch", "link", "git", "milk"]]], 36.75);
-{
-  wipe(six, seven, 36.75, { x: 1500, y: 1500 });
+  wipe(six, seven, 42, { x: 1500, y: 1500 });
   loops(seven, "#fff", 0.035);
   seven.cam.append(seven.panel);
   const p = seven.panel, r = p.rows.key, rest = ["lunch", "link", "git", "milk"].map(i => p.rows[i]);
   const a = say(WORDS.secret, 90, 330, 860, seven.cam, 150), b = say(WORDS.gone, 96, LANG === "it" ? 810 : 670, 800, seven.cam, 50);
   b.style.fontWeight = 500;
   b.style.letterSpacing = "-.01em";
-  sayIn(a, 37.45);
+  sayIn(a, 42.7);
   gsap.set(rest, { y: -38 });
   gsap.set(r, { opacity: 0 });
   // Copied in the clear, kept as dots.
   const raw = tag(`<div class="line"><img src="assets/app-terminal.png" width="62"><span style="font-family:ui-monospace,Menlo">sk-demo-8Kd2x…3f9a</span></div>`, seven.cam);
-  T.fromTo(raw, { x: 1900, y: -160, rotation: 24, scale: 1 }, { x: 1420, y: p.at + 60, rotation: -3, duration: 0.55, ease: "power3.out" }, 37.35);
-  T.to(raw, { scale: 0.5, x: 1330, y: p.at + 115 * BIG, rotation: 0, opacity: 0, duration: 0.24, ease: "power2.in" }, 37.98);
-  number(p, ["lunch", "link", "git", "milk"], 37);
-  number(p, ["key", "lunch", "link", "git", "milk"], 38.05);
-  number(p, ["lunch", "link", "git", "milk"], 39.6);
-  T.to(rest, { y: 0, duration: 0.3 }, 38.05);
-  T.to(r, { opacity: 1, duration: 0.15 }, 38.2);
-  cue("hide", 38.25);
-  sayIn(b, 38.45, 0.04);
+  T.fromTo(raw, { x: 1900, y: -160, rotation: 24, scale: 1 }, { x: 1420, y: p.at + 60, rotation: -3, duration: 0.55, ease: "power3.out" }, 42.6);
+  T.to(raw, { scale: 0.5, x: 1330, y: p.at + 115 * BIG, rotation: 0, opacity: 0, duration: 0.24, ease: "power2.in" }, 43.23);
+  number(p, ["lunch", "link", "git", "milk"], 42.25);
+  number(p, ["key", "lunch", "link", "git", "milk"], 43.3);
+  number(p, ["lunch", "link", "git", "milk"], 44.85);
+  T.to(rest, { y: 0, duration: 0.3 }, 43.3);
+  T.to(r, { opacity: 1, duration: 0.15 }, 43.45);
+  cue("hide", 43.5);
+  sayIn(b, 43.7, 0.04);
   const s = r.querySelector(".s"), left = { n: 10 };
-  T.to(left, { n: 0, duration: 0.85, ease: "power1.in" }, 38.6);
+  T.to(left, { n: 0, duration: 0.85, ease: "power1.in" }, 43.85);
   painters.push(() => (s.textContent = `${WORDS.terminal} · ${WORDS.left(Math.max(1, Math.ceil(left.n)))}`));
-  for (let i = 0; i < 9; i++) cue("clock", 38.75 + 0.7 * Math.sqrt(i / 9), 0.6);
-  T.to(r, { opacity: 0, filter: "blur(7px)", scaleX: 1.1, duration: 0.3, ease: "power1.in" }, 39.45);
-  T.to(rest, { y: -38, duration: 0.4, ease: "power3.inOut" }, 39.6);
-  cue("vanish", 39.45);
+  for (let i = 0; i < 9; i++) cue("clock", 44 + 0.7 * Math.sqrt(i / 9), 0.6);
+  T.to(r, { opacity: 0, filter: "blur(7px)", scaleX: 1.1, duration: 0.3, ease: "power1.in" }, 44.7);
+  T.to(rest, { y: -38, duration: 0.4, ease: "power3.inOut" }, 44.85);
+  cue("vanish", 44.7);
 }
 
-const eight = short("paper", [[WORDS.today, ["lunch", "ticket", "link", "git", "milk"]]], 40);
+const eight = scene("orange");
 {
-  wipe(seven, eight, 40, { x: 300, y: 1500, r: -50 });
-  loops(eight, "#16181d", 0.035);
-  eight.cam.append(eight.panel);
-  const p = eight.panel, r = p.rows.ticket, rest = ["link", "git", "milk"].map(i => p.rows[i]);
-  const a = say(WORDS.mistake, 90, 270, 860, eight.cam, LANG === "it" ? 132 : 150), b = say(WORDS.back, 90, 390, 860, eight.cam, 170);
-  const k = px(keys(["⌫"], eight.cam), { left: 96, top: 680 }), z = px(keys(["⌘", "Z"], eight.cam), { left: 96, top: 640 });
-  gsap.set([k, z], { scale: 1.35, transformOrigin: "0 0" });
-  sayIn(a, 40.7);
-  choose(p, ["ticket"], [40.8], DARK);
-  keysIn(k, 40.75);
-  press(k.children[0], 41.25);
-  r.style.zIndex = 2;
-  T.to(r, { x: 420, y: 220, rotation: 38, opacity: 0, duration: 0.45, ease: "power2.in" }, 41.27);
-  T.to(rest, { y: -38, duration: 0.3 }, 41.4);
-  number(p, ["lunch", "link", "git", "milk"], 41.4);
-  number(p, ["lunch", "ticket", "link", "git", "milk"], 42.27);
-  const foot = p.foot.querySelectorAll("span"), gone = el("", `<span style="color:var(--title)">${WORDS.deleted}</span><b style="font-weight:500;color:#4aa3ff">${WORDS.undo}</b>`, p.foot);
-  px(gone, { position: "absolute", left: 0, top: 0, opacity: 0 });
-  T.set(foot, { opacity: 0 }, 41.3);
-  T.set(gone, { opacity: 1 }, 41.3);
-  cue("fall", 41.3, 0.6);
-  keysOut(k, 41.5);
-  sayOut(a, 41.75);
-  sayIn(b, 42);
-  b.style.color = "#e4570f";
-  keysIn(z, 41.75);
-  press(z.children[0], 42.25);
-  press(z.children[1], 42.25);
-  T.to(rest, { y: 0, duration: 0.25 }, 42.27);
-  T.to(r, { x: 0, y: 0, rotation: 0, opacity: 1, duration: 0.5, ease: "back.out(1.3)" }, 42.27);
-  T.set(gone, { opacity: 0 }, 42.27);
-  T.set(foot, { opacity: 1 }, 42.27);
-  cue("back", 42.3);
+  wipe(seven, eight, 45.25, { x: 300, y: 1500, r: -50 });
+  loops(eight, "#fff", 0.1);
+  const a = say(WORDS.newMac, 0, 96, 1920, eight.cam, LANG === "it" ? 96 : 116);
+  a.style.textAlign = "center";
+  sayIn(a, 45.95);
+  // The old one and the new one. What the button of the settings does is under each.
+  const [old, fresh] = [150, 1050].map((x, i) => {
+    const m = px(el("mac", `<div class="screen"></div><div class="base"></div>`, eight.cam), { left: x, top: 290 });
+    T.fromTo(m, { y: 900 }, { y: 0, duration: 0.8, ease: "expo.out" }, 45.9 + i * 0.1);
+    m.panel = panel("dark", [[WORDS.pinned, ["team"]], [WORDS.today, ["ticket", "link", "color", "file"]]], [`↩ ${WORDS.copy}`, `↑↓ ${WORDS.choose}`], m.firstChild);
+    gsap.set(m.panel, { x: 122, y: 26, scale: 1.13, transformOrigin: "0 0" });
+    m.row = px(el("setting", `${WORDS.file}<span>${WORDS.export}</span><span>${WORDS.import}</span>`, m), {});
+    return m;
+  });
+  const push = (b, t) => {
+    T.to(b, { backgroundColor: "#16181d", color: "#fff", scale: 0.94, duration: 0.07 }, t - 0.05);
+    T.to(b, { scale: 1, duration: 0.25, ease: "back.out(3)" }, t + 0.05);
+    cue("key", t);
+  };
+  push(old.row.children[0], 46.75);
+  push(fresh.row.children[1], 47.75);
+  const file = el("doc", `<svg viewBox="0 0 150 190" width="150" height="190"><path d="M18 2H100L148 50V172A16 16 0 0 1 132 188H18A16 16 0 0 1 2 172V18A16 16 0 0 1 18 2Z" fill="#fff"/><path d="M100 2V38A12 12 0 0 0 112 50H148Z" fill="#dfe3ea"/></svg><div class="mark">${clipIcon(84)}</div><b>Copylatch History<br>2027-01-07.copylatch</b>`, eight.cam);
+  T.fromTo(file, { x: 510, y: 480, scale: 0.2, opacity: 0 }, { x: 960, y: 430, scale: 1, opacity: 1, duration: 0.55, ease: "power3.out" }, 46.8);
+  T.to(file, { x: 1410, y: 480, scale: 0.2, duration: 0.35, ease: "power3.in" }, 47.5);
+  T.set(file, { opacity: 0 }, 47.85);
+  cue("pop", 46.85);
+  const q = fresh.panel, parts = [q.sects[WORDS.pinned], q.rows.team, q.sects[WORDS.today], ...["ticket", "link", "color", "file"].map(i => q.rows[i])];
+  T.fromTo(parts, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.4, ease: "back.out(1.5)", stagger: 0.06 }, 47.85);
+  for (let i = 0; i < 5; i++) cue("tag" + i, 47.9 + i * 0.09, 0.6);
+  cue("latch", 47.85, 0.7);
+  cue("done", 48.5);
+  const note = px(el("small", WORDS.open, eight.cam), { position: "absolute", left: 0, top: "985px", width: "1920px", textAlign: "center", fontSize: "28px", opacity: 0 });
+  T.to(note, { opacity: 1, duration: 0.4 }, 46.6);
+  drift(eight, 46.5, 4.2);
 }
 
-// MARK: 6. What it weighs
+// MARK: 8. What it weighs
 
 const nine = scene("ink");
 {
-  wipe(eight, nine, 43.25, { x: 1500, y: 1500 });
+  wipe(eight, nine, 49.75, { x: 1500, y: 1500 });
   const c = document.createElement("canvas"), D = 2;
   px(c, { position: "absolute", left: 0, top: 0, width: "1920px", height: "1080px" });
   c.width = 1920 * D;
@@ -626,11 +711,11 @@ const nine = scene("ink");
     const x = (i % 37 + 0.5) * W, y = (Math.floor(i / 37) + 0.5) * H;
     return { x, y, far: Math.hypot(x - 960, (y - 540) * 1.3), tint: ["#fff", "#cfd5e0", "#ff8f42", "#aab3c4"][Math.floor(Math.abs(Math.sin(i * 12.9898) * 43758.5453) % 4)] };
   }).sort((a, b) => a.far - b.far);
-  T.to(v, { n: 999, duration: 1.2, ease: "power1.inOut" }, 43.95);
-  T.to(v, { dim: 1, duration: 0.5, ease: "none" }, 44.1);
-  T.to(v, { in: 1, duration: 0.7, ease: "power3.in" }, 47.1);
+  T.to(v, { n: 999, duration: 1.2, ease: "power1.inOut" }, 50.45);
+  T.to(v, { dim: 1, duration: 0.5, ease: "none" }, 50.6);
+  T.to(v, { in: 1, duration: 0.7, ease: "power3.in" }, 53.6);
   painters.push(now => {
-    if (now < 43 || now > 48.2) return;
+    if (now < 49.5 || now > 54.7) return;
     g.setTransform(D, 0, 0, D, 0, 0);
     g.clearRect(0, 0, 1920, 1080);
     all.forEach((e, i) => {
@@ -652,53 +737,53 @@ const nine = scene("ink");
   b.style.color = "#ff8f42";
   const num = a.words[0];
   num.style.fontVariantNumeric = "tabular-nums";
-  T.to(a.words, { y: 0, duration: 0.5, ease: "expo.out", stagger: 0.05 }, 44);
+  T.to(a.words, { y: 0, duration: 0.5, ease: "expo.out", stagger: 0.05 }, 50.5);
   painters.push(() => (num.textContent = Math.round(v.n)));
   gsap.set(a, { y: 170 });
-  T.to(a, { y: -90, scale: 0.5, transformOrigin: "960px 120px", duration: 0.5, ease: "power3.inOut" }, 45.3);
-  T.to(b.words, { y: 0, duration: 0.6, ease: "expo.out", stagger: 0.06 }, 45.5);
-  T.to(d.words, { y: 0, duration: 0.6, ease: "expo.out", stagger: 0.06 }, 45.7);
+  T.to(a, { y: -90, scale: 0.5, transformOrigin: "960px 120px", duration: 0.5, ease: "power3.inOut" }, 51.8);
+  T.to(b.words, { y: 0, duration: 0.6, ease: "expo.out", stagger: 0.06 }, 52);
+  T.to(d.words, { y: 0, duration: 0.6, ease: "expo.out", stagger: 0.06 }, 52.2);
   b.style.top = "330px";
   d.style.top = "680px";
   const note = px(el("small", WORDS.measured, nine.cam), { position: "absolute", left: 0, top: "985px", width: "1920px", textAlign: "center", fontSize: "26px", color: "#c3c9d4", opacity: 0 });
-  T.to(note, { opacity: 1, duration: 0.4 }, 45.8);
-  cue("rain", 44);
-  cue("boom", 45.5);
-  sayOut(a, 47);
-  sayOut(b, 47);
-  sayOut(d, 47);
-  T.to(note, { opacity: 0, duration: 0.2 }, 47);
+  T.to(note, { opacity: 1, duration: 0.4 }, 52.3);
+  cue("rain", 50.5);
+  cue("boom", 52);
+  sayOut(a, 53.5);
+  sayOut(b, 53.5);
+  sayOut(d, 53.5);
+  T.to(note, { opacity: 0, duration: 0.2 }, 53.5);
 }
 
-// MARK: 7. The end
+// MARK: 9. The end
 
 const ten = scene("paper");
 {
-  wipe(nine, ten, 47.45, { x: 960, y: 560, s: 0.05, r: 0 });
+  wipe(nine, ten, 53.95, { x: 960, y: 560, s: 0.05, r: 0 });
   const r = rig(ten.cam, 1100);
   Object.assign(r.v, { l: 1, r: 1, f: 1, gate: 1 });
   gsap.set(r, { transformOrigin: "550px 550px" });
-  T.fromTo(r, { x: 410, y: -10, scale: 0.3 }, { x: 410, y: -10, scale: 0.92, duration: 0.7, ease: "back.out(1.3)" }, 48);
-  T.to(r.v, { gate: 0, duration: 0.1, ease: "power2.in" }, 48.42);
-  r.swing(48.1, 8);
-  r.swing(48.5, -7);
-  cue("latch", 48.5, 1.2);
-  T.to(r.v, { tile: 1, duration: 0.4, ease: "power1.inOut" }, 48.85);
-  T.to(r, { x: 455 - 550, scale: 0.47, y: 540 - 550, duration: 0.75, ease: "power4.inOut" }, 48.8);
+  T.fromTo(r, { x: 410, y: -10, scale: 0.3 }, { x: 410, y: -10, scale: 0.92, duration: 0.7, ease: "back.out(1.3)" }, 54.5);
+  T.to(r.v, { gate: 0, duration: 0.1, ease: "power2.in" }, 54.92);
+  r.swing(54.6, 8);
+  r.swing(55, -7);
+  cue("latch", 55, 1.2);
+  T.to(r.v, { tile: 1, duration: 0.4, ease: "power1.inOut" }, 55.35);
+  T.to(r, { x: 455 - 550, scale: 0.47, y: 540 - 550, duration: 0.75, ease: "power4.inOut" }, 55.3);
   const name = say("Copylatch", 760, 300, 1200, ten.cam, 214), line = say(WORDS.free, 772, 535, 1100, ten.cam, 64);
-  sayIn(name, 49.2);
-  sayIn(line, 49.4, 0.04);
+  sayIn(name, 55.7);
+  sayIn(line, 55.9, 0.04);
   const url = px(el("small", "copylatch.antoniocogo.com", ten.cam), { position: "absolute", left: "770px", top: "642px", padding: "18px 34px", borderRadius: "20px", background: "linear-gradient(#ff8f42,#ee5a14)", color: "#16181d", fontWeight: 700, fontSize: "42px" });
-  T.fromTo(url, { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.6, ease: "back.out(1.6)" }, 49.6);
+  T.fromTo(url, { opacity: 0, y: 40 }, { opacity: 1, y: 0, duration: 0.6, ease: "back.out(1.6)" }, 56.1);
   const more = px(el("small", `${WORDS.mac} · ${WORDS.local}`, ten.cam), { position: "absolute", left: "774px", top: "760px", fontSize: "32px", color: "#4d5462", opacity: 0 });
-  T.to(more, { opacity: 1, duration: 0.6 }, 49.9);
-  drift(ten, 49.6, 4);
-  cue("chord", 49.5);
+  T.to(more, { opacity: 1, duration: 0.6 }, 56.4);
+  drift(ten, 56.1, 4);
+  cue("chord", 56);
 }
 
 // MARK: Playing it
 
-window.FILM = { length: 53.5, cues };
+window.FILM = { length: 60, cues };
 window.seek = t => {
   T.time(t, false);
   for (const p of painters) p(t);
@@ -706,7 +791,7 @@ window.seek = t => {
 await document.fonts.load("700 100px Archivo");
 await Promise.all([...document.images].map(i => i.decode().catch(() => {})));
 // The first time, in order: each move starts from where the one before it ended.
-for (let t = 0; t < 54; t += 0.05) seek(t);
+for (let t = 0; t < 60.5; t += 0.05) seek(t);
 seek(0);
 window.ready = true;
 

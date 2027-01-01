@@ -259,6 +259,8 @@ pub(super) fn choosing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     click("nota 1", command);
     enter(shift);
     check!("they are pasted once", app().times_pasted() == pastes + 1 && pasted() == "nota 4\nnota 1");
+    // Nothing can be chosen while ⌘V is still to be pressed.
+    check!("⌘V is pressed", wait(mtm, &|| !app().is_pasting()));
     app().apply(Settings { paste_directly: false, ..app().settings() });
     reopen();
     click("nota 4", command);
@@ -290,6 +292,7 @@ pub(super) fn choosing(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     // SAFETY: what a click does, with no sender.
     unsafe { buttons()[0].performClick(None) };
     check!("and does it", pasted() == "nota 2\nnota 1" && !is_open() && app().times_pasted() == pastes + 1);
+    check!("and ⌘V is pressed again", wait(mtm, &|| !app().is_pasting()));
     app().apply(Settings { paste_directly: false, ..app().settings() });
 
     // With Shift, from the last chosen one to the one under the mouse.

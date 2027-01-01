@@ -75,6 +75,8 @@ pub struct Request {
     pub pictures: bool,
     pub files: bool,
     pub progress: Progress,
+    /// Only the plain text, as for a selection given by another app.
+    pub only_text: bool,
 }
 
 /// What happens to the formats of a copy when a link in them has a key in its address. It is
@@ -239,13 +241,15 @@ fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
     let source = board.page(&items).ok_or(Answer::OnPurpose)?;
     let files = items.iter().filter(|i| i.offers(uti::FILE_URL)).count();
     // A single file is read anyway: it may be a screenshot, which is a picture.
-    if files > 1 && !r.files {
+    if !r.only_text && files > 1 && !r.files {
         return Err(Answer::OnPurpose);
     }
     r.progress.reach(Progress::PUBLIC);
 
     let mut capture = Capture { app_id: r.origin.id.clone(), app_name: r.origin.name.clone(), ..Default::default() };
-    capture.reps.push(Representation { item: 0, uti: uti::CHROMIUM_SOURCE.into(), data: source });
+    if !r.only_text {
+        capture.reps.push(Representation { item: 0, uti: uti::CHROMIUM_SOURCE.into(), data: source });
+    }
     let mut total = 0;
     for (index, item) in items.iter().enumerate() {
         // One image format is enough, and asking for more makes apps render them.
@@ -253,12 +257,29 @@ fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
         let icon = |t: &str| t == uti::TIFF && item.offers("com.apple.icns");
         let useful = |t: &&str| r.pictures && files < 2 && !icon(t);
         let mut has_image = false;
-        for t in uti::STORED.into_iter().filter(|t| item.offers(t) && (!is_image(t) || useful(t))) {
+        let wanted = |t: &&str| {
+            if r.only_text { *t == uti::TEXT && item.has(t) } else { item.offers(t) && (!is_image(t) || useful(t)) }
+        };
+        for t in uti::STORED.into_iter().filter(wanted) {
             if is_image(t) && has_image {
                 continue;
             }
-            let data = match board.data(item, t, MAX_BYTES - total) {
+            let data = board.data(item, t, MAX_BYTES - total);
+            #[cfg(feature = "self-test")]
+            let data = if crate::selftest::fails_to_look("data", index as isize + 1) { Data::Missing } else { data };
+            let data = match data {
+                // A selection must be complete. A malformed item would disappear from
+                // the text used to identify it, but could still be saved with the rest.
+                Data::Bytes(data) if r.only_text && std::str::from_utf8(&data).is_err() => {
+                    free(data);
+                    capture.reps.into_iter().for_each(|r| free(r.data));
+                    return Err(Answer::OnPurpose);
+                }
                 Data::Bytes(data) => data,
+                Data::Missing if r.only_text => {
+                    capture.reps.into_iter().for_each(|r| free(r.data));
+                    return Err(Answer::OnPurpose);
+                }
                 Data::Missing => continue,
                 Data::TooLarge => {
                     capture.reps.into_iter().for_each(|r| free(r.data));
@@ -279,10 +300,10 @@ fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
     // An app may add the marker right after the contents, as browsers do with the page: a
     // password must not get through because we were quicker.
     let (page, paged) = board.still_public().ok_or(Answer::OnPurpose)?;
-    if !(files == 0 || r.files || capture.is_picture_file()) {
+    if !(r.only_text || files == 0 || r.files || capture.is_picture_file()) {
         return Err(Answer::OnPurpose);
     }
-    if !paged.is_empty() {
+    if !r.only_text && !paged.is_empty() {
         capture.reps[0].data = page;
     }
     Ok((capture, paged))
@@ -295,13 +316,53 @@ fn paged(items: &[Item]) -> Vec<usize> {
 }
 
 /// The same, now. It only looks at the names of the formats, so no app is kept waiting.
-/// `None` if another copy has come, or if macOS cannot say it.
+/// `None` if another copy has come, or a marker, or if macOS cannot say it.
 pub fn paged_now(board: &NSPasteboard, count: isize) -> Option<Vec<usize>> {
     #[cfg(feature = "self-test")]
     crate::selftest::replace_at_page(board);
     let board = Board::of(&board.name(), count)?;
     let items = board.items()?;
-    board.is_the_same().then(|| paged(&items))
+    (board.is_the_same() && !items.iter().any(Item::is_private)).then(|| paged(&items))
+}
+
+/// A private board whose test can add a flavor after the reader's last look.
+#[cfg(feature = "self-test")]
+pub struct TestWriter(Board);
+
+#[cfg(feature = "self-test")]
+impl TestWriter {
+    pub fn new(board: &NSPasteboard, texts: &[&[u8]]) -> Self {
+        #[link(name = "ApplicationServices", kind = "framework")]
+        unsafe extern "C" {
+            fn PasteboardClear(board: Ref) -> i32;
+        }
+        let board = Board::of(&board.name(), board.changeCount()).expect("the private board");
+        // SAFETY: this board belongs to the test. The raw reference becomes its writer.
+        assert_eq!(unsafe { PasteboardClear(board.raw) }, 0);
+        let writer = Self(board);
+        for (index, text) in texts.iter().enumerate() {
+            writer.add(index + 1, uti::TEXT, text);
+        }
+        writer
+    }
+
+    pub fn add(&self, item: usize, kind: &str, data: &[u8]) {
+        #[link(name = "ApplicationServices", kind = "framework")]
+        unsafe extern "C" {
+            fn PasteboardPutItemFlavor(
+                board: Ref,
+                item: Ref,
+                kind: *const NSString,
+                data: *const NSData,
+                flags: u32,
+            ) -> i32;
+        }
+        // SAFETY: the raw reference owns this test board. The item number is an opaque identifier.
+        let result = unsafe {
+            PasteboardPutItemFlavor(self.0.raw, item as Ref, &*NSString::from_str(kind), &*NSData::with_bytes(data), 0)
+        };
+        assert_eq!(result, 0, "wrote {kind} to item {item}");
+    }
 }
 
 pub fn free(data: Vec<u8>) {

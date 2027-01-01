@@ -26,6 +26,7 @@ Bug reports, ideas and pull requests are welcome, in English or Italian. For any
 | `crates/app/src/login.rs` | Opens the app at login |
 | `crates/app/src/uninstall.rs` | Moves the app to the Trash, with its data if the user wants so |
 | `crates/app/src/share.rs` | The share menu, in a process of its own |
+| `crates/app/src/open_with.rs` | The apps that can open a clip, and the copies of pictures they get |
 | `crates/app/src/system.rs` | Global shortcut, synthetic ⌘V, permissions |
 | `crates/app/src/sounds.rs` | The sounds of a copy, made by `scripts/make-sounds.py` |
 | `crates/app/src/strings/` | The texts, one file per language, and the choice of language |
@@ -123,7 +124,7 @@ Corrections from native speakers are very welcome. You can edit the file of your
 
 Record the version when a review is confirmed. Ask permission before naming a reviewer.
 
-To add a language, follow the steps at the top of `crates/app/src/strings/en.rs`. Add the localized search terms and days in `crates/core/src/query.rs` and register the bundle language in `Info.plist`. For a new script or region of an existing language, update `Language::from_tag` and test both direct matches and fallback to the next preferred language. Traditional Chinese needs coverage for `zh-TW`, `zh-HK` and `zh-Hant`.
+To add a language, follow the steps at the top of `crates/app/src/strings/en.rs`. Add the localized search terms and days in `crates/core/src/query.rs` and register the bundle language in `Info.plist`. Add its Services menu title in `crates/app/resources/lproj/<code>.lproj/ServicesMenu.strings`. For a new script or region of an existing language, update `Language::from_tag` and test both direct matches and fallback to the next preferred language. Traditional Chinese needs coverage for `zh-TW`, `zh-HK` and `zh-Hant`.
 
 Run the self-test with `--languages` to check layout and produce screenshots. Before merging a new language, someone who speaks it must read all its screenshots and the texts outside them, including VoiceOver and the Services menu if present. Machine translation can be a draft. It still needs a human review.
 

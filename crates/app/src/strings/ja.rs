@@ -133,6 +133,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "カラーを別の形式でコピー",
     save_image: "画像を保存…",
     share: "共有…",
+    open_with: "このアプリケーションで開く",
+    no_app: "アプリが見つかりません",
     never_save_from: |app| format!("“{app}”からは保存しない"),
     never_and_delete: |app| format!("“{app}”からは保存せず、固定していないこのアプリの項目を削除"),
     past_question: "履歴にある項目も削除しますか？",

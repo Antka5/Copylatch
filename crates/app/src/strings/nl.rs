@@ -135,6 +135,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Kopieer kleur als",
     save_image: "Bewaar afbeelding…",
     share: "Deel…",
+    open_with: "Open met",
+    no_app: "Geen app gevonden",
     never_save_from: |app| format!("Bewaar nooit uit {app}"),
     never_and_delete: |app| format!("Bewaar nooit uit {app} en verwijder de niet-vastgemaakte onderdelen van deze app"),
     past_question: "Ook verwijderen wat al in de geschiedenis staat?",

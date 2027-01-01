@@ -32,6 +32,7 @@
 - **Fix it first.** ⌘E opens a text or a link in a small window. Correct it, then paste it or save it in place of the old one.
 - **Images** grow when you point at them, and can be dragged into other apps or saved as files.
 - **Share** a clip with AirDrop, Messages, Mail and the other apps in the share menu of macOS: right-click it and choose **Share…**
+- **Open With.** Right-click one picture, file or link to choose an app. With VoiceOver, press ⌃↩ to open the clip menu and reach the submenu. Copylatch gives the app a copy of the picture. To keep your changes, save them somewhere else. For files, the app opens them where they are, as in Finder.
 - **No permissions.** Choosing a clip copies it, with or without formatting, and you paste it. It can also paste by itself, if you turn that on.
 - **No icon in sight?** Open Copylatch again from Finder or Spotlight, and the panel opens.
 
@@ -39,6 +40,7 @@
 
 ## Keeping
 
+- **Add without copying.** Select text in another app and choose **Services → Add to Copylatch**. It saves plain text and leaves the clipboard alone. If the text is already in your history, its existing formatting and details stay. It works during a pause. Copylatch declines the request if the app in front is excluded, including through **Never Save from**. It also declines selections that macOS marks as private.
 - **Coming from Maccy?** Bring its history with you, from the empty panel or from **Settings → History**: dates, pinned clips, their names and images. What Copylatch would not save stays out, and Maccy keeps everything.
 - **A backup or a new Mac.** In **Settings → History**, export a `.copylatch` file and import it again. It keeps text with its formatting, images, dates, names and the order of pinned clips. For copied files it keeps their locations and any text or picture copied with them. Move the files themselves separately. Take your settings too, from **General**.
   - **Anyone with the file can read it.** Deleted clips and hidden keys and card numbers stay out. A key you chose to keep can be in it.

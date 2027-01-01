@@ -141,6 +141,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Farbe kopieren als",
     save_image: "Bild sichern\u{a0}…",
     share: "Teilen\u{a0}…",
+    open_with: "Öffnen mit",
+    no_app: "Keine App gefunden",
     never_save_from: |app| format!("Nie aus {app} sichern"),
     never_and_delete: |app| format!("Nie aus {app} sichern und nicht fixierte Elemente der App löschen"),
     past_question: "Auch die bisherigen Einträge im Verlauf löschen?",

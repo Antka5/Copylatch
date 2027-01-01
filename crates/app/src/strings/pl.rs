@@ -143,6 +143,8 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Kopiuj kolor jako",
     save_image: "Zachowaj obraz…",
     share: "Udostępnij…",
+    open_with: "Otwórz w",
+    no_app: "Nie znaleziono aplikacji",
     never_save_from: |app| format!("Nigdy nie zachowuj z: {app}"),
     never_and_delete: |app| format!("Nie zachowuj z {app} i usuń nieprzypięte elementy z tej aplikacji"),
     past_question: "Usunąć też to, co jest już w historii?",

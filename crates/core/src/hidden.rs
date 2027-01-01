@@ -94,13 +94,16 @@ impl Store {
     ) -> Result<Inserted> {
         let usual = c.fingerprint(kind);
         let in_text = is_in_text(c);
-        let held = Capture { reps: to_hold(c), ..Default::default() };
         let ordinary = format!("SELECT id FROM clips WHERE fingerprint = ?1 AND {}", self.there("clips"));
         let ordinary: Option<i64> = self.db.query_row(&ordinary, [&usual[..]], |r| r.get(0)).optional()?;
         // One from a history file has its items numbered again.
         let is_same = |id| -> Result<bool> {
             let known = Capture { reps: self.representations(id)?, ..Default::default() }.whole_fingerprint();
-            Ok([c, &held].iter().any(|c| c.whole_fingerprint() == known))
+            if c.whole_fingerprint() == known {
+                return Ok(true);
+            }
+            let held = Capture { reps: to_hold(c).cloned().collect(), ..Default::default() };
+            Ok(held.whole_fingerprint() == known)
         };
         if let Some(id) = ordinary
             && (in_text || is_same(id)?)
@@ -129,28 +132,7 @@ impl Store {
             tx.commit()?;
             return Ok(Inserted { id, new: false });
         }
-        let random: Vec<u8> = tx.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
-        // Not even how long it is.
-        tx.execute(
-            "INSERT INTO clips(kind, title, fingerprint, app_id, app_name, app_folded, first_at, last_at, bytes)
-             VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0)",
-            params![kind as i64, DOTS, [MARK, &random].concat(), c.app_id, c.app_name, folded, now],
-        )?;
-        let id = tx.last_insert_rowid();
-        tx.execute("INSERT INTO search VALUES(?1, '')", [id])?;
-        tx.execute(
-            "INSERT INTO held VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                id,
-                &print[..],
-                clock + HELD_MS,
-                secret.sort == Sort::Card,
-                secret.tail,
-                secret.lines,
-                c.source_url
-            ],
-        )?;
-        fill_in(&tx, "held_reps", id, held.reps.iter())?;
+        let id = add_held(&tx, c, kind, secret, now, clock, &print)?;
         tx.commit()?;
         Ok(Inserted { id, new: true })
     }
@@ -275,6 +257,34 @@ impl Store {
     }
 }
 
+/// Adds a hidden clip: dots in the file, and all the rest in memory.
+pub(crate) fn add_held(
+    db: &Connection,
+    c: &Capture,
+    kind: Kind,
+    secret: &Secret,
+    now: i64,
+    clock: i64,
+    print: &[u8],
+) -> Result<i64> {
+    let folded = c.app_name.as_deref().map(text::fold);
+    let random: Vec<u8> = db.query_row("SELECT randomblob(16)", [], |r| r.get(0))?;
+    // Not even how long it is.
+    db.execute(
+        "INSERT INTO clips(kind, title, fingerprint, app_id, app_name, app_folded, first_at, last_at, bytes)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7, 0)",
+        params![kind as i64, DOTS, [MARK, &random].concat(), c.app_id, c.app_name, folded, now],
+    )?;
+    let id = db.last_insert_rowid();
+    db.execute("INSERT INTO search VALUES(?1, '')", [id])?;
+    db.execute(
+        "INSERT INTO held VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![id, print, clock + HELD_MS, secret.sort == Sort::Card, secret.tail, secret.lines, c.source_url],
+    )?;
+    fill_in(db, "held_reps", id, to_hold(c))?;
+    Ok(id)
+}
+
 /// Whether the text says all that there is to hide, and is enough to know the copy again. Not
 /// with a key in an address that is not in the text too, or in an item without plain text:
 /// a clip with the same text may have been kept, and nobody has chosen to keep the other key.
@@ -295,12 +305,12 @@ fn is_in_text(c: &Capture) -> bool {
 /// What stays in memory of a copy: with large formats only the plain texts and the addresses,
 /// and what an item has when it has no plain text. The key may be in an address: without it,
 /// this would look like an ordinary text, and the whole copy would be written as one.
-fn to_hold(c: &Capture) -> Vec<Representation> {
+fn to_hold(c: &Capture) -> impl Iterator<Item = &Representation> {
     let plain = |r: &Representation| r.uti == uti::TEXT;
     let formats: usize = c.reps.iter().filter(|r| !plain(r)).map(|r| r.data.len()).sum();
-    let is_plain = |item| c.reps.iter().any(|r| r.item == item && plain(r));
-    let stays = |r: &&Representation| formats <= FORMATS || plain(r) || r.uti == uti::URL || !is_plain(r.item);
-    c.reps.iter().filter(stays).cloned().collect()
+    let is_plain = move |item| c.reps.iter().any(|r| r.item == item && plain(r));
+    let stays = move |r: &&Representation| formats <= FORMATS || plain(r) || r.uti == uti::URL || !is_plain(r.item);
+    c.reps.iter().filter(stays)
 }
 
 /// An ordinary clip has just taken this fingerprint: the hidden one is not needed.

@@ -337,7 +337,7 @@ fn changing_markers(mtm: MainThreadMarker, board: &NSPasteboard) {
 }
 
 /// On a pasteboard of our own, what a private window asks of macOS.
-fn expires(board: &NSPasteboard) -> bool {
+pub(super) fn expires(board: &NSPasteboard) -> bool {
     if !board.respondsToSelector(objc2::sel!(_setExpirationDate:))
         || !board.respondsToSelector(objc2::sel!(_shouldExcludeFromHistory))
     {

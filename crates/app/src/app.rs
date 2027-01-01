@@ -7,6 +7,7 @@ use crate::history_file::{self, Export};
 use crate::incoming::{self, Answer, Copy, Progress, Reply, Request};
 use crate::login;
 use crate::maccy::Import;
+use crate::open_with::{self, Types};
 use crate::panel::{Change, Notice, Panel};
 use crate::pasteboard::{self, Give, Origin};
 use crate::prefs::Prefs;
@@ -32,6 +33,8 @@ use copylatch_core::{
     Arrangement, Capture, Clip, Hotkey, Keep, Kind, Look, Recovered, Representation, Retention, Settings, Store, Sum,
     Together, several, text, uti,
 };
+#[cfg(feature = "self-test")]
+use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -43,7 +46,7 @@ use objc2_app_kit::{
     NSHapticFeedbackPattern, NSHapticFeedbackPerformanceTime, NSHapticFeedbackPerformer, NSMenu, NSMenuItem,
     NSModalResponseOK, NSPasteboard, NSRunningApplication, NSSavePanel, NSScreen, NSSound, NSStatusBar, NSStatusItem,
     NSVariableStatusItemLength, NSWindow, NSWorkspace, NSWorkspaceApplicationKey,
-    NSWorkspaceDidActivateApplicationNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceOpenConfiguration,
 };
 use objc2_foundation::{
     NSArray, NSBundle, NSError, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming,
@@ -55,13 +58,21 @@ use objc2_user_notifications::{
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::ffi::c_void;
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
 /// The file with clips and settings, in the folder of the app.
 const HISTORY: &str = "history.sqlite";
 const CHECK_EVERY: f64 = 0.5;
+const SWEEP_OPENED_EVERY_MS: i64 = 60 * 1000;
+/// The most that the app one selected a text in waits for us, and we for its text.
+const TEXT_WAIT: Duration = Duration::from_millis(250);
 /// Seconds the icon shows a copy. Less than between two looks at the pasteboard, so that
 /// two copies are two signs.
 const SHOW_COPIED: f64 = 0.45;
@@ -226,6 +237,8 @@ pub struct Ivars {
     shares: Shares,
     readings: RefCell<Vec<Reading>>,
     answers: (Sender<Reply>, Receiver<Reply>),
+    /// A thread is still waiting for the text of a service.
+    reading_text: Arc<AtomicBool>,
     /// A copy that has to wait for the answer about the one before: its change count,
     /// where it came from and when.
     next: RefCell<Option<(isize, Origin, Taken)>>,
@@ -278,6 +291,7 @@ pub struct Ivars {
     /// How many times we pressed ⌘V, and when. In the self-tests, when somebody did.
     pressed: Cell<Option<(u32, Instant)>>,
     purged: Cell<i64>,
+    opened_swept: Cell<i64>,
     /// The limits are being applied, one step at a time.
     purging: Cell<bool>,
     asked: Cell<bool>,
@@ -347,6 +361,10 @@ define_class!(
                 self.purge();
             }
             self.let_expired_go();
+            let elapsed = system::now().saturating_sub(self.ivars().opened_swept.get());
+            if !(0..SWEEP_OPENED_EVERY_MS).contains(&elapsed) {
+                check("cannot remove pictures opened with another app", self.sweep_opened(false));
+            }
             if self.store().may_hold_hidden() {
                 self.with_panel(Panel::count_down);
             }
@@ -380,6 +398,11 @@ define_class!(
                 None => Origin::frontmost(),
             };
             *self.ivars().front.borrow_mut() = origin;
+        }
+
+        #[unsafe(method(addToHistory:userData:error:))]
+        fn add_to_history(&self, board: &NSPasteboard, _: Option<&NSString>, _: *mut *mut NSString) {
+            self.add_selected(board, Origin::frontmost().id.as_deref());
         }
 
         #[unsafe(method(statusClicked:))]
@@ -844,6 +867,7 @@ impl App {
             shares: Shares::new(),
             readings: RefCell::default(),
             answers: channel(),
+            reading_text: Arc::default(),
             next: RefCell::default(),
             queue: Queue::default(),
             undo: RefCell::default(),
@@ -873,6 +897,7 @@ impl App {
             pressed: Cell::new(None),
             chosen_in: Cell::new(None),
             purged: Cell::new(0),
+            opened_swept: Cell::new(0),
             purging: Cell::default(),
             asked: Cell::new(false),
             pastes: Cell::new(0),
@@ -886,6 +911,7 @@ impl App {
         NSApplication::sharedApplication(mtm).setDelegate(Some(ProtocolObject::from_ref(this)));
         this.dress();
         this.resume_if_due();
+        check("cannot remove pictures opened with another app", this.sweep_opened(this.ivars().has_recovered.get()));
         this.purge();
         Ok(this)
     }
@@ -894,6 +920,8 @@ impl App {
     pub fn go_live(&self) {
         let mtm = self.mtm();
         views::install_main_menu(mtm);
+        // SAFETY: this provider lives for the process and implements the selector in Info.plist.
+        unsafe { NSApplication::sharedApplication(mtm).setServicesProvider(Some(self)) };
 
         let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
         // The name of the app up to 0.3.0: macOS remembers the place of the icon by it.
@@ -1070,6 +1098,7 @@ impl App {
             pictures: reading.pictures,
             files: reading.files,
             progress: reading.progress.clone(),
+            only_text: false,
         };
         v.readings.borrow_mut().push(reading);
         let send = v.answers.0.clone();
@@ -1179,6 +1208,89 @@ impl App {
             }
             _ => {}
         }
+    }
+
+    /// Adds what is selected in another app, given by the Services menu. This is no copy:
+    /// what is on the pasteboard stays there, and clips being collected do not notice.
+    pub fn add_selected(&self, board: &NSPasteboard, front: Option<&str>) -> bool {
+        if front.is_some_and(|id| self.ignores(id)) || !self.store_selection(board) {
+            self.beep();
+            return false;
+        }
+        true
+    }
+
+    fn store_selection(&self, board: &NSPasteboard) -> bool {
+        let Some(copy) = self.text_on(board) else { return false };
+        let v = self.ivars();
+        let now = system::now();
+        let hiding = v.settings.borrow().hide_secrets.then(system::steady);
+        let secret = hiding.and_then(|_| secret_in(&copy.capture, copy.kind));
+        let stored = v.store.borrow_mut().insert_selection(
+            &copy.capture,
+            copy.kind,
+            now,
+            hiding.map(|clock| (clock, secret.as_ref())),
+        );
+        copy.free();
+        let stored = check("cannot store a selection", stored);
+        self.set_trouble(Trouble::Copy, stored.is_none());
+        let Some(stored) = stored else { return false };
+        // Any copy still being read started before this choice. Leave the clipboard itself alone.
+        self.is_latest(stored.id, v.board.changeCount() + 1);
+        self.not_deleted(stored.id);
+        self.signal(stored.id, true);
+        self.with_panel(|p| p.change(Change::Arrived(stored.id)));
+        true
+    }
+
+    /// Asks for text off the main thread. A provider that stalls keeps one worker busy.
+    fn text_on(&self, board: &NSPasteboard) -> Option<Box<Copy>> {
+        let until = Instant::now() + TEXT_WAIT;
+        let reading = &self.ivars().reading_text;
+        if reading.swap(true, Relaxed) {
+            return None;
+        }
+        let count = board.changeCount();
+        let request = Request {
+            board: board.name().to_string(),
+            count,
+            origin: Origin::default(),
+            pictures: false,
+            files: false,
+            progress: Progress::default(),
+            only_text: true,
+        };
+        let (send, receive) = sync_channel(0);
+        let busy = reading.clone();
+        let worker = std::thread::Builder::new().spawn(move || {
+            let answer = incoming::read(&request);
+            busy.store(false, Relaxed);
+            if let Err(error) = send.send(answer)
+                && let Answer::Copy(copy) = error.0
+            {
+                copy.free();
+            }
+        });
+        if worker.is_err() {
+            reading.store(false, Relaxed);
+            return None;
+        }
+        let Answer::Copy(copy) = receive.recv_timeout(until.saturating_duration_since(Instant::now())).ok()? else {
+            return None;
+        };
+        #[cfg(feature = "self-test")]
+        crate::selftest::storing();
+        // A privacy signal or page may have come after the worker's last look. Read
+        // metadata from every item, then check whether the board still has the same contents.
+        let types = pasteboard::types(board);
+        let private = pasteboard::marked(&types) || pasteboard::asks_to_stay_out(board, &types);
+        let paged = incoming::paged_now(board, count);
+        if private || paged.is_none_or(|now| now.iter().any(|item| !copy.paged.contains(item))) {
+            copy.free();
+            return None;
+        }
+        Some(copy)
     }
 
     /// The clip was copied or used at this change count. A copy made before it may still
@@ -1549,6 +1661,9 @@ impl App {
                 self.alert(&cannot_open(self.mtm(), &e.to_string()));
                 return NSApplication::sharedApplication(self.mtm()).terminate(None);
             }
+        }
+        if v.damaged.borrow().is_some() {
+            check("cannot remove pictures opened with another app", self.sweep_opened(true));
         }
         // A recovery can turn off automatic deletion. Don't put the old value back on the next save.
         if v.damaged.borrow().is_some()
@@ -2430,6 +2545,9 @@ impl App {
                 }
             }
             if more != Some(true) || start.elapsed() >= longest {
+                if more != Some(true) {
+                    check("cannot remove pictures opened with another app", self.sweep_opened(false));
+                }
                 return more == Some(true);
             }
         }
@@ -2825,21 +2943,122 @@ impl App {
         clip.hidden.is_none() && (!matches!(clip.kind, Kind::Text | Kind::Link) || text().is_some())
     }
 
+    /// A menu may outlive the row and even the visibility of the clip it names.
+    fn external_clip(&self, id: i64) -> Option<Clip> {
+        if self.deleted().contains(&id) {
+            return None;
+        }
+        check("cannot read a clip", self.store().clip(id)).flatten().filter(|clip| clip.hidden.is_none())
+    }
+
+    fn existing_files(&self, id: i64) -> Vec<PathBuf> {
+        let reps = check("cannot read a clip", self.store().representations(id)).unwrap_or_default();
+        // Checking that a file exists needs no permission, unlike opening it.
+        pasteboard::files(&reps).into_iter().filter(|f| f.exists()).collect()
+    }
+
     /// Every picture and file of the clip that is still there, or its text.
     pub fn to_share(&self, id: i64) -> Option<Contents> {
+        let kind = self.external_clip(id)?.kind;
         let store = self.ivars().store.borrow();
         let text = || check("cannot read a clip", store.text(id, 10_000_000)).flatten();
-        let files = match check("cannot read a clip", store.clip(id)).flatten()?.kind {
+        let files = match kind {
             Kind::Text => return text().map(Contents::Text),
             Kind::Link => return text().map(|t| Contents::Link(t.trim().into())),
             Kind::Image => self.image_files(id, 0),
-            Kind::File => {
-                let reps = check("cannot read a clip", store.representations(id)).unwrap_or_default();
-                // Checking that a file exists needs no permission, unlike opening it.
-                pasteboard::files(&reps).into_iter().filter(|f| f.exists()).collect()
-            }
+            Kind::File => self.existing_files(id),
         };
         (!files.is_empty()).then_some(Contents::Files(files))
+    }
+
+    pub fn types_of(&self, id: i64) -> Option<Types> {
+        match self.external_clip(id)?.kind {
+            Kind::Text => None,
+            Kind::Link => self.link_to_open(id).map(Types::Link),
+            Kind::File => {
+                let paths = self.existing_files(id);
+                (!paths.is_empty()).then_some(Types::Files(paths))
+            }
+            Kind::Image => {
+                let types = check("cannot read a clip", self.store().representation_types(id))?;
+                let images: Vec<_> = types.into_iter().filter(|t| is_image(t)).collect();
+                (!images.is_empty()).then_some(Types::Images(images))
+            }
+        }
+    }
+
+    fn link_to_open(&self, id: i64) -> Option<Retained<NSURL>> {
+        let url = check("cannot read a clip", self.store().text(id, 10_000_000)).flatten()?;
+        let url = NSURL::URLWithString(&NSString::from_str(url.trim()))?;
+        // File paths go through the file branch and are never given to the handler lookup.
+        (!url.isFileURL() && url.scheme().is_some()).then_some(url)
+    }
+
+    pub fn to_open(&self, id: i64) -> Option<Vec<Retained<NSURL>>> {
+        let urls: Vec<_> = match self.external_clip(id)?.kind {
+            Kind::Text => return None,
+            Kind::Link => vec![self.link_to_open(id)?],
+            Kind::File => self.existing_files(id).into_iter().map(NSURL::from_file_path).collect::<Option<_>>()?,
+            Kind::Image => check("cannot write a picture", self.pictures_to_open(id))?,
+        };
+        (!urls.is_empty()).then_some(urls)
+    }
+
+    fn pictures_to_open(&self, id: i64) -> io::Result<Vec<Retained<NSURL>>> {
+        let reps = self.store().representations(id).map_err(io::Error::other)?;
+        let mut images = reps.iter().filter(|r| is_image(&r.uti)).peekable();
+        if images.peek().is_none() {
+            return Ok(Vec::new());
+        }
+        let folder = open_with::new_folder(self.dir(), id)?;
+        let result = (|| {
+            let mut urls = Vec::new();
+            for (n, image) in images.enumerate() {
+                #[cfg(feature = "self-test")]
+                if crate::selftest::FAIL_OPEN_IMAGE.get() == Some(n) {
+                    return Err(io::Error::other("test picture write failure"));
+                }
+                let path = export(&folder, n, image)?;
+                fs::set_permissions(&path, Permissions::from_mode(0o400))?;
+                urls.push(NSURL::from_file_path(&path).ok_or_else(|| io::Error::other("invalid picture path"))?);
+            }
+            fs::set_permissions(&folder, Permissions::from_mode(0o500))?;
+            Ok(urls)
+        })();
+        if result.is_err() {
+            check("cannot remove an unfinished picture copy", open_with::remove_copy(&folder));
+        }
+        result
+    }
+
+    pub fn open_with(&self, id: i64, application: &NSURL) {
+        let urls = self.to_open(id);
+        self.close_panel();
+        let Some(urls) = urls else { return self.nothing_to_share(id) };
+        if !self.ivars().live {
+            #[cfg(feature = "self-test")]
+            crate::selftest::OPENED.with_borrow_mut(|opened| opened.push((urls, application.retain())));
+            return;
+        }
+        let config = NSWorkspaceOpenConfiguration::configuration();
+        config.setAddsToRecentItems(false);
+        NSWorkspace::sharedWorkspace().openURLs_withApplicationAtURL_configuration_completionHandler(
+            &NSArray::from_retained_slice(&urls),
+            application,
+            &config,
+            None,
+        );
+    }
+
+    pub fn sweep_opened(&self, all: bool) -> Result<(), String> {
+        self.ivars().opened_swept.set(system::now());
+        open_with::sweep(self.dir(), all, |id| self.store().clip(id).ok().map(|clip| clip.is_some()))
+            .map_err(|e| e.to_string())
+    }
+
+    #[cfg(feature = "self-test")]
+    pub fn sweep_opened_now_for_test(&self) {
+        self.ivars().opened_swept.set(0);
     }
 
     /// Says why, instead of opening a menu with nothing in it.
@@ -2963,17 +3182,20 @@ impl App {
         self.ivars().pressed.set(None);
     }
 
-    /// The same clip, but no longer for the time of a paste.
-    pub fn put_for_good(&self, entry: &QueueEntry, give: Give) {
-        // A card number that was one line of many was not hidden there. Alone it is.
-        let secret = match &entry.line {
+    /// A card number that was one line of many was not hidden there. Alone it is.
+    pub fn is_secret(&self, entry: &QueueEntry) -> bool {
+        match &entry.line {
             Some(line) => {
                 self.taken_now().hides
                     && self.changed(None, line).is_some_and(|(capture, kind)| secret_in(&capture, kind).is_some())
             }
             None => self.any_hidden(&[entry.clip]),
-        };
-        if self.write(&self.queued_contents(entry).unwrap_or_default(), give, secret) {
+        }
+    }
+
+    /// The same clip, but no longer for the time of a paste.
+    pub fn put_for_good(&self, entry: &QueueEntry, give: Give) {
+        if self.write(&self.queued_contents(entry).unwrap_or_default(), give, self.is_secret(entry)) {
             let v = self.ivars();
             // One line is not the clip: who opens the panel does not skip it.
             v.current.set(entry.line.is_none().then(|| (v.seen.get(), entry.clip)));
@@ -3482,8 +3704,12 @@ impl App {
             return Err("cannot open the temporary history".into());
         }
         let nowhere = Store::in_memory().map_err(|e| e.to_string())?;
-        self.ivars().store.replace(nowhere).remove(&self.ivars().dir, keep)?;
-        snapshot.map_err(|e| e.to_string())
+        let opened = self.sweep_opened(true);
+        let rest = self.ivars().store.replace(nowhere).remove(&self.ivars().dir, keep);
+        // One that fails does not keep the others from going.
+        let failed: Vec<String> =
+            [rest, snapshot.map_err(|e| e.to_string()), opened].into_iter().filter_map(Result::err).collect();
+        if failed.is_empty() { Ok(()) } else { Err(failed.join("\n")) }
     }
 
     /// The folder of the history and the settings.

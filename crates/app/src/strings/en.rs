@@ -185,6 +185,10 @@ pub const STRINGS: Strings = Strings {
     copy_color: "Copy Color As",
     save_image: "Save Image…",
     share: "Share…",
+    // A submenu with the names of the apps, as in the Finder. The other is its only line, in
+    // gray, when there are none.
+    open_with: "Open With",
+    no_app: "No App Found",
     never_save_from: |app| format!("Never Save from {app}"),
     never_and_delete: |app| format!("Never Save from {app} and Delete Its Unpinned Clips"),
     past_question: "Also delete what is already in the history?",

@@ -954,6 +954,18 @@ pub(super) fn quitting(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
     let contents = board.stringForType(&NSString::from_str(uti::TEXT)).map(|s| s.to_string());
     check!("the current clip stays on the pasteboard", contents.as_deref() == Some("primo") && titles("").is_empty());
 
+    text("riga uno\nriga due");
+    let begun = app().use_lines(newest(), false) == Some(true) && app().queue().left() == 2;
+    quit();
+    check!("a promised line stays without a promise when quitting clears its text", {
+        begun
+            && app().queue().left() == 0
+            && board.stringForType(&NSString::from_str(uti::TEXT)).is_some_and(|s| s.to_string() == "riga uno")
+            && !crate::pasteboard::types(board).iter().any(|t| t.ends_with("TransientType"))
+            && titles("").is_empty()
+            && !app().store().is_clearing()
+    });
+
     text("resta");
     meddle(dir, "CREATE TRIGGER refuse BEFORE DELETE ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
     ALERTS.take();

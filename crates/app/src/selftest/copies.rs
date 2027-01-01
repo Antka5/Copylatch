@@ -1318,6 +1318,12 @@ pub(super) fn hiding(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path, sh
         ("a stray quote", format!("<p class=don't>{html}</p>").into_bytes(), "open"),
         ("an entity", html.replace('_', "&lowbar;").into_bytes(), "open"),
         ("a broken line", html.replace('_', "_\n").into_bytes(), "open"),
+        ("an address in another, twice", html.replace("/ghp_", "%252Fghp_").into_bytes(), "open"),
+        (
+            "a long false address with no space after it",
+            html.replace("href=\"", &format!("title=\" href={}\"href=\"", "x".repeat(16_500))).into_bytes(),
+            "open",
+        ),
         ("UTF-16 that begins in Chinese", chinese[6..].to_vec(), "\u{5b57}open"),
     ];
     for (name, data, words) in &odd {

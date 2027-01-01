@@ -6,6 +6,7 @@
 
 use crate::classify::{html_entity, percent_decode, utf16};
 use crate::{Representation, secrets, uti};
+use std::borrow::Cow;
 
 /// A longer format is not looked at, or a large copy would take seconds.
 pub const MOST_FORMATTED: usize = 1_000_000;
@@ -16,8 +17,12 @@ pub fn has_key(r: &Representation) -> bool {
         return false;
     }
     match r.uti.as_str() {
-        // Read in both ways, whatever it seems to be: here a wrong guess would write the key.
-        uti::HTML => html(&String::from_utf8_lossy(&r.data)) || utf16(&r.data).is_some_and(|page| html(&page)),
+        // Read in all three ways, whatever it seems to be: a wrong guess would write the key.
+        uti::HTML => {
+            let wide = [u16::from_le_bytes, u16::from_be_bytes];
+            html(&String::from_utf8_lossy(&r.data))
+                || r.data.contains(&0) && wide.into_iter().any(|read| html(&utf16(&r.data, read)))
+        }
         uti::RTF => rtf(&r.data),
         _ => false,
     }
@@ -70,9 +75,22 @@ fn address(mut s: &str) -> String {
     out
 }
 
-/// The links of a mail often go through another site, with the real address inside, escaped.
+/// The links of a mail often go through another site, or a few, each with the next address
+/// inside, escaped once more. Of a long one this looks at the end: with no quotes, another
+/// link may be there, and the two end together.
 fn is_secret(address: &str) -> bool {
-    secrets::find(address).is_some() || address.contains('%') && secrets::find(&percent_decode(address)).is_some()
+    let start = (address.len().saturating_sub(secrets::MOST)..).find(|i| address.is_char_boundary(*i));
+    let mut address = Cow::Borrowed(&address[start.unwrap_or(0)..]);
+    for _ in 0..5 {
+        if secrets::find(&address).is_some() {
+            return true;
+        }
+        if !address.contains('%') {
+            break;
+        }
+        address = Cow::Owned(percent_decode(&address));
+    }
+    false
 }
 
 /// The instructions of every field, with the fields that are inside. Word splits them into
@@ -203,15 +221,23 @@ mod tests {
             "<svg xlink:href='#a'/><use",
             "<a href='",
             "X\0<a",
+            &format!("<a title=\" href={}\"", "x".repeat(16_500)),
         ] {
             assert!(hit(uti::HTML, &format!("{before} href=https://a.org/{key}>x</a>")), "{before}");
             assert!(!hit(uti::HTML, &format!("{before} href=https://a.org/>{key}</a>")), "{before}");
         }
         assert!(hit(uti::HTML, &format!("<a href='https://a.org/{key}>x</a>")));
         assert!(hit(uti::HTML, &format!("<use xlink:href='https://a.org/{key}'/>")));
-        for (sign, written) in
-            [("_", "&lowbar;"), ("_", "&#95"), ("_", "&#x5f;"), ("_", "_\n"), ("_", "&#10;_"), ("/g", "%2Fg")]
-        {
+        for (sign, written) in [
+            ("_", "&lowbar;"),
+            ("_", "&#95"),
+            ("_", "&#x5f;"),
+            ("_", "_\n"),
+            ("_", "&#10;_"),
+            ("/g", "%2Fg"),
+            ("/g", "%252Fg"),
+            ("/g", "%25252Fg"),
+        ] {
             let link = format!("<a href=\"https://a.org/{key}\">x</a>").replace(sign, written);
             assert!(hit(uti::HTML, &link), "{written}");
         }
@@ -225,6 +251,7 @@ mod tests {
             "<a href=\"&",
             "/href=",
             "/href='",
+            "/href=%25",
             " href=\"",
             " href=",
             " href='&#",
@@ -238,6 +265,10 @@ mod tests {
         assert!(has_key(&Representation { item: 0, uti: uti::HTML.into(), data: bytes }), "not UTF-8");
         let page = format!("<p>\u{e8}</p><a href='https://a.org/{key}'>x</a>");
         let chinese = format!("\u{5b57}{page}");
+        // In the other order its first two letters are a tag.
+        let both = format!("\u{3c00}\u{4100}{page}");
+        let data = both.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        assert!(has_key(&Representation { item: 0, uti: uti::HTML.into(), data }));
         for (mark, big, page) in [
             ("", false, &page),
             ("", true, &page),

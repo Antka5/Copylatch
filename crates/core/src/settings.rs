@@ -155,6 +155,7 @@ pub struct Settings {
     /// The sections of the list that show only their title. The pinned clips have no name
     /// here, because theirs changes with the language.
     pub folded: Vec<String>,
+    pub searches: Vec<(String, String)>,
     /// Look for a new version once a day.
     pub check_updates: bool,
     /// When the last check went well, in milliseconds since 1970.
@@ -200,6 +201,7 @@ impl Default for Settings {
             .map(String::from)
             .to_vec(),
             folded: Vec::new(),
+            searches: Vec::new(),
             check_updates: true,
             last_update_check: 0,
             skipped_version: String::new(),
@@ -208,7 +210,66 @@ impl Default for Settings {
     }
 }
 
+// One pair per line. Quoted spaces, tabs and line ends are significant in searches.
+fn escape(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('\t', "\\t").replace('\n', "\\n").replace('\r', "\\r")
+}
+
+fn unescape(s: &str) -> Option<String> {
+    let mut chars = s.chars();
+    let mut out = String::new();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => match chars.next()? {
+                't' => '\t',
+                'n' => '\n',
+                'r' => '\r',
+                '\\' => '\\',
+                _ => return None,
+            },
+            '\t' | '\r' => return None,
+            _ => c,
+        });
+    }
+    Some(out)
+}
+
 impl Settings {
+    pub const MAX_SEARCHES: usize = 20;
+
+    pub fn can_save_search(&self, query: &str) -> bool {
+        self.searches.len() < Self::MAX_SEARCHES && !query.trim().is_empty() && query.chars().take(501).count() <= 500
+    }
+
+    pub fn save_search(&mut self, name: &str, query: &str) -> bool {
+        let name = crate::text::title(name);
+        let name = crate::text::prefix(&name, 60).trim_end();
+        if name.is_empty() || !self.can_save_search(query) {
+            return false;
+        }
+        if let Some((_, old)) = self.searches.iter_mut().find(|(n, _)| n == name) {
+            *old = query.to_string();
+        } else {
+            self.searches.push((name.to_string(), query.to_string()));
+        }
+        true
+    }
+
+    fn read_searches(encoded: &str) -> Vec<(String, String)> {
+        let mut settings = Self::default();
+        for line in encoded.lines() {
+            if let Some((name, query)) = line.split_once('\t')
+                && let (Some(name), Some(query)) = (unescape(name), unescape(query))
+            {
+                settings.save_search(&name, &query);
+                if settings.searches.len() == Self::MAX_SEARCHES {
+                    break;
+                }
+            }
+        }
+        settings.searches
+    }
+
     /// Checked when a copy arrives and again just before saving it.
     pub fn lets_in(&self, app: Option<&str>, _remote: bool) -> bool {
         !app.is_some_and(|id| self.ignored_apps.iter().any(|a| a == id))
@@ -221,7 +282,7 @@ impl Settings {
     /// What makes sense on another Mac too: not what this copy of the app did, nor a
     /// pause that is about now, nor what is folded among the clips that are here.
     pub fn portable_pairs(&self) -> Vec<(&'static str, String)> {
-        const HERE_ONLY: [&str; 4] = ["last_update_check", "skipped_version", "paused_until", "folded"];
+        const HERE_ONLY: [&str; 5] = ["last_update_check", "skipped_version", "paused_until", "folded", "searches"];
         self.to_pairs().into_iter().filter(|(k, _)| !HERE_ONLY.contains(k)).collect()
     }
 
@@ -327,6 +388,10 @@ impl Settings {
             ("ignored_apps", self.ignored_apps.join("\n")),
             // Each name ends its line, or an empty one alone would be the same as none.
             ("folded", self.folded.iter().map(|name| format!("{name}\n")).collect()),
+            (
+                "searches",
+                self.searches.iter().map(|(name, query)| format!("{}\t{}\n", escape(name), escape(query))).collect(),
+            ),
             ("check_updates", b(self.check_updates)),
             ("last_update_check", self.last_update_check.to_string()),
             ("skipped_version", self.skipped_version.clone()),
@@ -387,6 +452,7 @@ impl Settings {
                 None => d.ignored_apps,
             },
             folded: map.get("folded").map(|v| v.lines().map(String::from).collect()).unwrap_or_default(),
+            searches: map.get("searches").map(|v| Self::read_searches(v)).unwrap_or_default(),
             check_updates: flag("check_updates", d.check_updates),
             last_update_check: time("last_update_check"),
             skipped_version: map.get("skipped_version").cloned().unwrap_or_default(),
@@ -427,6 +493,33 @@ mod tests {
         assert_eq!(imported(""), None);
         assert_eq!(imported("10,4096"), Some(x));
         assert_eq!(old.updated(&file(&[("sound", "1")])).unwrap().collect_hotkey, Some(c));
+    }
+
+    #[test]
+    fn local_searches() {
+        let wire = "One\t\"red  fox\"\nTwo\t\"open\\t\\n\\r\\\\🎨\n";
+        let s = Settings::from_pairs(&file(&[("searches", wire)]));
+        assert_eq!(s.searches[1].1, "\"open\t\n\r\\🎨");
+        assert_eq!(map(&s).get("searches").map(String::as_str), Some(wire));
+        assert!(!s.portable_pairs().iter().any(|(key, _)| *key == "searches"));
+        assert!(s.updated(&file(&[("searches", "Bad\tdata")])).is_none());
+    }
+
+    #[test]
+    fn search_limits() {
+        let mut s = Settings::default();
+        assert!(s.save_search("a\tb\nc", "one"));
+        assert!(s.save_search("a b c", "two"));
+        assert!(!s.save_search("  ", "three"));
+        assert_eq!(s.searches, [("a b c".into(), "two".into())]);
+        assert!(s.save_search(&"🎨".repeat(90), &"🎨".repeat(500)));
+        assert_eq!(s.searches[1].0.chars().count(), 60);
+        assert!(!s.save_search("long", &"a".repeat(501)));
+        assert_eq!(Settings::from_pairs(&map(&s)), s);
+        let lines: String = (0..21).map(|i| format!("{i}\tquery\n")).collect();
+        let searches = Settings::read_searches(&format!("bad\nname\t\\q\n{lines}"));
+        assert_eq!(searches.len(), 20);
+        assert_eq!(searches.last().unwrap().0, "19");
     }
 
     #[test]

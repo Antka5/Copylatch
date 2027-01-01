@@ -32,6 +32,10 @@ pub struct Strings {
     pub emails: &'static str,
     pub colors: &'static str,
     pub phones: &'static str,
+    pub saved_searches: &'static str,
+    pub save_search: &'static str,
+    pub name_search: &'static str,
+    pub quick_types: [&'static str; 4],
     pub types: [&'static str; 3],
     pub dates: [&'static str; 4],
     pub all: &'static str,
@@ -682,6 +686,8 @@ mod tests {
     fn the_search_understands_its_own_menu() {
         let days = [Days::Ago(0), Days::Ago(1), Days::Last(7), Days::Last(30)].map(Some);
         for l in Language::ALL {
+            let quick = ["type:text", "type:image", "type:link", "type:file"].map(Query::parse);
+            assert_eq!(l.strings().quick_types.map(Query::parse), quick, "{l:?}");
             let types = ["type:email", "type:color", "type:phone"].map(Query::parse);
             assert_eq!(l.strings().types.map(Query::parse), types, "{l:?}");
             assert_eq!(l.strings().dates.map(|d| Query::parse(d).days), days, "{l:?}");

@@ -27,6 +27,22 @@ use std::sync::atomic::Ordering::Relaxed;
 // MARK: Updates
 
 pub(super) fn updates(mtm: MainThreadMarker, dir: &Path) {
+    let before = app().settings();
+    let mut local = before.clone();
+    local.save_search("private", "\"red  fox\"");
+    app().apply(local.clone());
+    check!("saved searches stay in both local settings copies", {
+        app().store().settings().unwrap().searches == local.searches
+            && settings_file::kept(dir).is_some_and(|s| s.searches == local.searches)
+    });
+    let mut pairs = settings_file::current();
+    check!("saved searches are not exported", !pairs.contains_key("searches"));
+    pairs.insert("searches".into(), "other\tquery".into());
+    check!(
+        "a settings file cannot replace local searches",
+        settings_file::apply(&pairs).is_ok() && app().settings().searches == local.searches
+    );
+    app().apply(before);
     let good = release("99.0.0");
     check!("a release is read", good.version.to_string() == "99.0.0" && good.notes == "• Faster search.\n• See #12.");
     let refused = |json: String| update::parse(json.as_bytes()).is_none();

@@ -22,8 +22,8 @@ use objc2_app_kit::{
     NSProgressIndicator, NSScrollView, NSSearchField, NSSearchFieldCell, NSTextField, NSTextView, NSView, NSWindow,
 };
 use objc2_foundation::{
-    NSArray, NSNotFound, NSNotification, NSObjectNSDelayedPerforming, NSPoint, NSRange, NSRect, NSRunLoopCommonModes,
-    NSSize, NSString, ns_string,
+    NSArray, NSNotFound, NSNotification, NSObjectNSDelayedPerforming, NSObjectProtocol, NSPoint, NSRange, NSRect,
+    NSRunLoopCommonModes, NSSize, NSString, ns_string,
 };
 use std::cell::Cell;
 use std::path::Path;
@@ -722,6 +722,8 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
     let search = find::<NSSearchField>(&page).pop().expect("the search field");
     let menu = app().with_panel(|p| p.filter_menu()).expect("the panel is open");
     let t = tr();
+    menu.update();
+    check!("Save is disabled on empty All", menu.itemArray().iter().nth(10).is_some_and(|item| !item.isEnabled()));
     let days = [t.copied, t.today, t.yesterday, t.last_week, t.last_month, t.another_day];
     check!(
         "the filter menu has days and types",
@@ -729,7 +731,8 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
             t.type_title,
             t.emails,
             t.colors,
-            t.phones
+            t.phones,
+            t.save_search
         ]))
     );
     let typed = || search.stringValue().to_string();
@@ -788,6 +791,76 @@ pub(super) fn dates(mtm: MainThreadMarker, dir: &Path) {
             choose(7 + i as isize) == (format!("{} {} example ", t.types[i], t.dates[0]), Some(0))
         });
     }
+    let filters = || app().with_panel(|p| p.filter_menu()).unwrap();
+    let write = |chip, query: &str| {
+        app()
+            .with_panel(|p| {
+                p.set_filter(chip);
+                p.type_text(query);
+                p.search_to_save()
+            })
+            .unwrap()
+    };
+    let enabled = || {
+        let menu = filters();
+        menu.update();
+        menu.itemArray().iter().find(|i| i.action() == Some(sel!(saveSearch:))).is_some_and(|i| i.isEnabled())
+    };
+    let save = |name: &str, query: &str| {
+        let mut settings = app().settings();
+        assert!(settings.save_search(name, query));
+        app().apply(settings);
+    };
+    let rows = || app().with_panel(|p| p.listed_ids()).unwrap();
+    let (question, field) = crate::panel::Panel::search_question(mtm, "a search");
+    check!("the question starts with the search and offers Save and Cancel", {
+        question.messageText().to_string() == t.name_search
+            && field.stringValue().to_string() == "a search"
+            && question.window().initialFirstResponder().is_some_and(|f| f.isEqual(Some(&field)))
+            && question.buttons().iter().map(|b| b.title().to_string()).eq([t.save, t.cancel])
+    });
+    write(0, &"a".repeat(501));
+    check!("501 characters cannot be saved", !enabled());
+    write(0, &"a".repeat(500));
+    check!("500 characters can be saved", enabled());
+    for chip in 1..=4 {
+        for query in ["", "type:image", "type:email", "type:file type:email"] {
+            let value = write(chip, query);
+            let before = rows();
+            check!("a chip can be saved", enabled());
+            save("one", &value);
+            write(2, "something else");
+            filters().performActionForItemAtIndex(11);
+            check!(format!("chip {chip} with {query:?} keeps the same results"), {
+                typed() == value
+                    && value.starts_with(t.quick_types[chip - 1])
+                    && Query::parse(&value).shape == Query::parse(query).shape
+                    && rows() == before
+                    && caret() == (value, String::new())
+            });
+        }
+    }
+    let raw = "\"red  fox\" \"open";
+    save("one", raw);
+    save("two", raw);
+    let menu = filters();
+    menu.performActionForItemAtIndex(11);
+    check!("quoted spaces and the open quote survive", typed() == raw);
+    let remove = menu.itemArray().iter().find_map(|i| i.submenu()).unwrap();
+    remove.performActionForItemAtIndex(1);
+    check!("only the second name goes", app().settings().searches == [("one".into(), raw.into())]);
+    save("one", "new");
+    let beeps = app().beeps();
+    remove.performActionForItemAtIndex(0);
+    check!(
+        "a stale menu cannot remove its replacement",
+        app().beeps() == beeps + 1 && app().settings().searches == [("one".into(), "new".into())]
+    );
+    for n in 1..20 {
+        save(&n.to_string(), "q");
+    }
+    check!("at twenty Save is disabled", !enabled());
+    app().apply(Settings::default());
     app().close_panel();
     spin(mtm, 0.05);
 
@@ -1069,6 +1142,7 @@ pub(super) fn in_the_search(mtm: MainThreadMarker, board: &NSPasteboard) {
                 tr().emails,
                 tr().colors,
                 tr().phones,
+                tr().save_search,
             ];
             check!("a click opens its menu", menu_opened_by(&open) == wanted);
         }

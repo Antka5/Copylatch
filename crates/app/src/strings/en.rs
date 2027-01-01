@@ -29,6 +29,11 @@ pub const STRINGS: Strings = Strings {
     phones: "Phone Numbers",
     // The three choices under Type write these filters in the search.
     types: ["type:email", "type:color", "type:phone"],
+    // Saved searches in the filter menu, the naming dialog and the four quick filters as words.
+    saved_searches: "Saved Searches",
+    save_search: "Save This Search…",
+    name_search: "Name this search",
+    quick_types: ["type:text", "type:image", "type:link", "type:file"],
     // What that menu types for today, yesterday, the last 7 and the last 30 days.
     // `query.rs` knows these words. "Another day" types today's date, to be changed.
     dates: ["date:today", "date:yesterday", "date:week", "date:month"],

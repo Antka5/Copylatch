@@ -1222,9 +1222,14 @@ impl App {
         let Some(copy) = self.text_on(board) else { return false };
         let v = self.ivars();
         let now = system::now();
-        let secret = v.settings.borrow().hide_secrets.then(|| secret_in(&copy.capture, copy.kind)).flatten();
-        let secret = secret.as_ref().map(|secret| (secret, system::steady()));
-        let stored = v.store.borrow_mut().insert_selection(&copy.capture, copy.kind, now, secret);
+        let hiding = v.settings.borrow().hide_secrets.then(system::steady);
+        let secret = hiding.and_then(|_| secret_in(&copy.capture, copy.kind));
+        let stored = v.store.borrow_mut().insert_selection(
+            &copy.capture,
+            copy.kind,
+            now,
+            hiding.map(|clock| (clock, secret.as_ref())),
+        );
         copy.free();
         let stored = check("cannot store a selection", stored);
         self.set_trouble(Trouble::Copy, stored.is_none());

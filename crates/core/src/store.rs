@@ -384,15 +384,16 @@ impl Store {
 
     /// Stores a text that was selected and not copied: it comes without its formats and
     /// nobody says from where. So a clip that has it already moves up and is counted, and
-    /// nothing else of it changes. `secret` comes with the clock of `insert_hidden`.
+    /// nothing else of it changes. When hiding is on, pass the clock of `insert_hidden`
+    /// even if the detector found nothing. An existing hidden clip must stay hidden.
     pub fn insert_selection(
         &mut self,
         c: &Capture,
         kind: Kind,
         now: i64,
-        secret: Option<(&Secret, i64)>,
+        hiding: Option<(i64, Option<&Secret>)>,
     ) -> Result<Inserted> {
-        let r = self.try_insert_selection(c, kind, now, secret);
+        let r = self.try_insert_selection(c, kind, now, hiding);
         self.noting(r)
     }
 
@@ -401,7 +402,7 @@ impl Store {
         c: &Capture,
         kind: Kind,
         now: i64,
-        secret: Option<(&Secret, i64)>,
+        hiding: Option<(i64, Option<&Secret>)>,
     ) -> Result<Inserted> {
         if self.is_full() {
             return Err(disk_error(std::io::ErrorKind::StorageFull.into()));
@@ -410,8 +411,8 @@ impl Store {
         let clearing = self.clearing.get();
         let held = "SELECT clip FROM held WHERE fingerprint = ?1";
         let held: Option<i64> = self.db.query_row(held, [&usual[..]], |r| r.get(0)).optional()?;
-        match (held, secret) {
-            (Some(id), Some((_, clock))) => self.hold_longer(&[id], clock)?,
+        match (held, hiding) {
+            (Some(id), Some((clock, _))) => self.hold_longer(&[id], clock)?,
             // Nothing is to be hidden any more, and hidden it would go by itself.
             (Some(id), None) => self.keep_hidden(&[id])?,
             (None, _) => {}
@@ -425,7 +426,7 @@ impl Store {
         let id = if let Some(id) = old {
             tx.execute("UPDATE clips SET last_at = ?2, copies = copies + 1 WHERE id = ?1", params![id, now])?;
             id
-        } else if let Some((secret, clock)) = secret {
+        } else if let Some((clock, Some(secret))) = hiding {
             let id = hidden::add_held(&tx, c, kind, secret, now, clock, &usual)?;
             self.holds.set(true);
             id

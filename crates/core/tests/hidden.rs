@@ -264,7 +264,7 @@ fn a_selected_key_already_hidden_stays_whole_and_longer() {
     let reps = vec![Representation { item: 0, uti: uti::TEXT.into(), data: key(1).into() }];
     let (c, kind) = Capture { reps, ..Capture::default() }.normalize().unwrap();
     let secret = secrets::find(&key(1)).unwrap();
-    let again = s.insert_selection(&c, kind, 9, Some((&secret, CLOCK + 60_000))).unwrap();
+    let again = s.insert_selection(&c, kind, 9, Some((CLOCK + 60_000, Some(&secret)))).unwrap();
     let clip = s.clip(id).unwrap().unwrap();
     assert_eq!((again.id, again.new, clip.last_at, clip.copies), (id, false, 9, 2));
     assert_eq!(clip.app_name.as_deref(), Some("Terminal"));
@@ -272,10 +272,16 @@ fn a_selected_key_already_hidden_stays_whole_and_longer() {
     assert_eq!(s.representations(id).unwrap(), whole);
     assert!(!is_there(&dir.0, &key(1)));
 
+    // A missed detection is not permission to write what is held.
+    let again = s.insert_selection(&c, kind, 10, Some((CLOCK + 90_000, None))).unwrap();
+    assert_eq!(again.id, id);
+    assert_eq!(s.clip(id).unwrap().unwrap().hidden.unwrap().until, CLOCK + 90_000 + HELD_MS);
+    assert!(!is_there(&dir.0, &key(1)));
+
     // With the protection off it is an ordinary one, or it would go by itself without a word.
-    assert_eq!(s.insert_selection(&c, kind, 10, None).unwrap().id, id);
+    assert_eq!(s.insert_selection(&c, kind, 11, None).unwrap().id, id);
     let clip = s.clip(id).unwrap().unwrap();
-    assert_eq!((clip.hidden, clip.title, clip.copies), (None, key(1), 3));
+    assert_eq!((clip.hidden, clip.title, clip.copies), (None, key(1), 4));
     assert_eq!((clip.app_name.as_deref(), clip.source_url.as_deref()), (Some("Terminal"), Some(PAGE)));
     assert_eq!((s.representations(id).unwrap(), ids(&s, "")), (whole, vec![id]));
 }

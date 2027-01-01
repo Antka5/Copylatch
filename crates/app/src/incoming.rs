@@ -189,8 +189,22 @@ fn contents(r: &Request) -> Result<(Capture, Vec<usize>), Answer> {
             if is_image(t) && has_image {
                 continue;
             }
-            let data = match board.data(item, t, MAX_BYTES - total) {
+            let data = board.data(item, t, MAX_BYTES - total);
+            #[cfg(feature = "self-test")]
+            let data = if crate::selftest::fails_to_look("data", index as isize + 1) { Data::Missing } else { data };
+            let data = match data {
+                // A selection must be complete. A malformed item would disappear from
+                // the text used to identify it, but could still be saved with the rest.
+                Data::Bytes(data) if r.only_text && std::str::from_utf8(&data).is_err() => {
+                    free(data);
+                    capture.reps.into_iter().for_each(|r| free(r.data));
+                    return Err(Answer::OnPurpose);
+                }
                 Data::Bytes(data) => data,
+                Data::Missing if r.only_text => {
+                    capture.reps.into_iter().for_each(|r| free(r.data));
+                    return Err(Answer::OnPurpose);
+                }
                 Data::Missing => continue,
                 Data::TooLarge => {
                     capture.reps.into_iter().for_each(|r| free(r.data));

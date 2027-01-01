@@ -185,6 +185,31 @@ pub(super) fn services(mtm: MainThreadMarker, board: &NSPasteboard, dir: &Path) 
                     .any(|bytes| bytes == key.as_bytes())
             })
     });
+    let hidden = newest().id;
+    let invalid = vec![0xff; copylatch_core::secrets::MOST + 1];
+    let _writer = TestWriter::new(&service, &[key.as_bytes(), &invalid]);
+    let accepted = add();
+    check!("invalid text cannot turn a hidden key into a saved selection", !accepted && clip(hidden).hidden.is_some());
+
+    let label = b"selection with a damaged second item";
+    let damaged = [&b"\xff "[..], key.as_bytes()].concat();
+    let _writer = TestWriter::new(&service, &[label, &damaged]);
+    let accepted = add();
+    select(label);
+    let ordinary = add();
+    check!("a label alone cannot save a malformed selection", {
+        !accepted && ordinary && reps(newest().id).len() == 1 && newest().hidden.is_none()
+    });
+
+    let _writer = TestWriter::new(&service, &[b"partial selection", b"unavailable"]);
+    *super::UNSEEN.lock().unwrap() = Some(("data", 2));
+    let accepted = add();
+    *super::UNSEEN.lock().unwrap() = None;
+    check!(
+        "one missing promised text refuses the whole selection",
+        !accepted && titles("partial selection").is_empty()
+    );
+
     meddle(dir, "CREATE TRIGGER refuse BEFORE INSERT ON clips BEGIN SELECT RAISE(ABORT, 'a test'); END");
     select(b"selection refused by the disk");
     check!("a storage failure is reported for ordinary text", !add() && app().troubles().has(Trouble::Copy));
